@@ -1,0 +1,44 @@
+# All static scanners (pip-audit, osv, npm audit, trivy, hadolint, bandit, semgrep, gitleaks).
+# Weekly + on push + manual. Findings with a fixed version land in the job summary table.
+# SARIF: NOT uploaded. The scanners here emit their own JSON/markdown, so the raw output is kept as an artifact instead.
+# The repository is public, so GitHub code scanning upload is an option to revisit.
+name: static
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    branches: [dev, staging, main]
+  workflow_dispatch:
+    inputs:
+      fail_on:
+        description: "Fail threshold: LOW | MEDIUM | HIGH | CRITICAL"
+        default: HIGH
+        type: choice
+        options: [LOW, MEDIUM, HIGH, CRITICAL]
+permissions:
+  contents: read
+concurrency:
+  group: static-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      STATIC_OUT: ${{ github.workspace }}/static-out
+      FAIL_ON: ${{ inputs.fail_on || 'HIGH' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans history
+          persist-credentials: false
+      - name: run every scanner
+        run: make static
+      - name: keep raw output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: static-scan-${{ github.run_id }}
+          path: static-out/
+          retention-days: 30
+          if-no-files-found: warn
