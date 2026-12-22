@@ -1,0 +1,68 @@
+# Implementation notes
+
+Wiring decisions and deviations that are not obvious from the configuration.
+
+## oauth2-proxy back-channel
+
+oauth2-proxy runs with `skip_oidc_discovery`. The issuer and login URL are the public HTTPS URLs; token, JWKS,
+userinfo and logout calls go to `http://keycloak:8080/auth/...` on the internal network. This avoids mounting a CA
+into the proxy or aliasing the public hostname internally. Because of this call, the realm's `sslRequired` setting is
+`external`; `all` requires moving the back-channel to TLS first.
+
+## Username header
+
+oauth2-proxy places the subject UUID in `X-Auth-Request-User`. Caddy's `copy_headers` renames
+`X-Auth-Request-Preferred-Username` to `X-Auth-Request-User`, so the API receives the Keycloak username and email and
+nothing else. Usernames are immutable (`editUsernameAllowed: false`). `user_id_claim` must stay unset in the
+oauth2-proxy configuration: it aliases the email claim and would put the username in the email header.
+
+## Logout
+
+`/oauth2/sign_out?rd=/` ends both sessions. The proxy calls Keycloak's logout endpoint over the back-channel with the
+stored `id_token` (`backend_logout_url`), so the SPA does not need to build a Keycloak logout URL.
+
+## Header stripping and edge routing
+
+- Caddy strips client-supplied proxy and identity headers on every request, then sets its own.
+  `X-Requested-With` is kept because it is the CSRF header.
+- `Authorization` is removed for `/api`, `/oauth2` and the SPA only. Keycloak's admin and account APIs need bearer
+  tokens.
+- The `/api` handler is wrapped in `route {}`; without it Caddy runs `forward_auth` before the CSRF response.
+- `header_up X-Forwarded-Proto https` is set on every proxy, because it is otherwise forwarded empty after the strip.
+- `strict_sni_host` requires Host to equal the TLS SNI, `auto_https disable_redirects` keeps a single HTTPS port,
+  and a catch-all site answers 421 for any other Host.
+- `trusted_proxy_ips` only states who may supply `X-Forwarded-For`. `trusted_ips` and skip-auth settings must never
+  be added, because they bypass authentication.
+
+## Keycloak
+
+- Direct access grants are off for the application client. The master realm keeps Keycloak's default `admin-cli`
+  grant, which the administrative scripts use.
+- No identity providers are configured and `identity-brokering-api` is disabled. The `manage-account-links` role has
+  not been removed per user.
+- The passkey feature is on and the default browser flow is not customised. Registration is through the
+  `webauthn-register-passwordless` required action or the account console.
+
+## Hardening exceptions
+
+- Keycloak's root filesystem is not read-only: a non-optimised `start` runs the Quarkus build at boot. An optimised
+  image removes the need.
+- Caddy runs as root with all capabilities dropped, so its named volumes stay writable.
+
+## Local certificate authority
+
+In development Caddy signs certificates with its own CA. `tests/scripts/export-ca.sh` copies only the public root
+certificate to the host. The root private key stays in the `caddy_data` volume, and a local CA has no name
+constraints: anyone who can read that volume can issue a certificate that trusting machines accept for any domain.
+
+- Do not mount the volume elsewhere or include it in backups that leave the host.
+- Trust the CA as narrowly as possible (a dedicated browser profile or Firefox's store rather than the system store)
+  and remove it when the development setup is retired.
+- Compare the fingerprint printed by the script before trusting a regenerated certificate.
+
+Staging and prod use ACME and need no exported CA.
+
+## Image choices
+
+The oauth2-proxy alpine variant is used only because the distroless image has no shell or `wget` for a healthcheck.
+Other pin rationale is in [`design/06-operations.md`](design/06-operations.md) §9.

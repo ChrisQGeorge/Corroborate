@@ -1,0 +1,123 @@
+# 04 — Security architecture and threat model
+
+- Status: Draft v0.1
+- Date: 2026-12-18
+- Parent: SDD §8, NFR-1..7
+
+## Purpose and scope
+
+This document defines the security architecture and threat model of Corroborate. The method is STRIDE per trust boundary plus abuse cases. The CVE evidence comes from a web sweep dated 2026-12-18; it is aggregator data, and each GHSA is to be verified before a version is pinned.
+
+## Requirements
+
+The design addresses NFR-1 to NFR-7 of the SDD:
+
+- NFR-1: OWASP ASVS 4.0 Level 2 as the web application baseline, with Level 3 controls for authentication and session management.
+- NFR-2: no credential, token or session secret reaches browser JavaScript.
+- NFR-3: client-supplied forwarding and identity headers are stripped at the edge; identity headers are trusted only on the internal hop.
+- NFR-4: components are pinned to versions free of known critical or high CVEs at release, with automated CVE scanning.
+- NFR-5: no third-party analytics or tracking; IP addresses in access logs are kept at most 7 days.
+- NFR-6: contributor identities are held only by the identity provider and edge logs, never in the data repository.
+- NFR-7: `main` heads are published to a signed, append-only transparency log.
+
+## 1. Assets
+| Asset | Why it matters |
+|---|---|
+| A1 Contributor identities (email, IP, account linkage) | Doxxing and harassment of researchers on a hostile topic |
+| A2 Integrity of `main` | The entire value proposition is trustworthy chains |
+| A3 Reviewer/moderator privileges | Capture = ability to bless false content or suppress true content |
+| A4 Availability of read paths | Likely DDoS target |
+| A5 Session cookies and refresh tokens | Account takeover |
+| A6 Privacy of persons in the graph (victims, private persons) | Real-world harm |
+| A7 Operator identity and safety | Maintainer exposure to harassment and targeting (SDD R5) |
+
+## 2. Adversaries
+Trolls and brigades; motivated parties wanting content removed or inserted; doxxers targeting contributors or victims; commodity scanners and botnets; a well-resourced actor (legal pressure, DDoS, targeted phishing); insiders (a rogue reviewer or moderator).
+
+## 3. Controls by layer
+
+### 3.1 Edge (Caddy)
+- TLS 1.2+/1.3 only; HSTS with preload; automatic certificates.
+- **Header hygiene, the lesson of 2026's CVEs:** Starlette BadHost (CVE-2026-48710), the oauth2-proxy X-Forwarded-Uri bypasses (CVE-2026-40575, -76835, and the User-Agent health-check bypass -34457), and Zitadel host-header reset poisoning (-135175) each trusted a client-written header. Caddy therefore: answers only configured hostnames (unknown Host → 421/close); removes every inbound `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `X-Auth-Request-*` and `X-Forwarded-User/Email`, then sets its own; never forwards client `Authorization` to the api.
+- **Auth decided by routing, not by skip rules**: public read paths go to the api directly and carry no identity; write and account paths go through oauth2-proxy. oauth2-proxy has no `skip_auth_*` configuration at all.
+- **CSRF gate**: `POST/PUT/PATCH/DELETE` on `/api/*` require `X-Requested-With: corroborate` AND `Origin` equal to the site origin; else 403. Together with SameSite=Lax this blocks cross-site form and fetch writes.
+- Security headers: CSP `default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'` (tile and map hosts added explicitly); `X-Content-Type-Options: nosniff`; `Referrer-Policy: strict-origin-when-cross-origin`; `Permissions-Policy` minimal; COOP/CORP same-origin.
+- Phase M5: Coraza WAF with OWASP CRS (paranoia level 2, tuned); CrowdSec bouncer; CDN or DDoS shield in front (trade-off: a third party sees traffic; R5).
+
+### 3.2 Identity (Keycloak)
+- Version pinned to a patched 26.6.x+. Disabled: Authorization Services/UMA (CVE-2026-9800), SAML (-2603, -2092), direct access grants/ROPC (-9792), token exchange (-9704), JWT authorization grant preview (-1486, -1609), identity-provider linking (no social login in v1). In the target design the admin console is reachable only from the internal network or a VPN; that restriction is planned (see the end of this document).
+- Required actions: verify email; configure a passkey (recommended) or OTP. Password policy: length ≥12, checked against a breached-password list (Keycloak password blacklist policy). Brute-force detection: permanent lockout off, temporary lockout with backoff.
+- No phone or SMS attributes in the user profile (the declarative user profile restricts attributes to username, email and pseudonym).
+- Tokens: access 5 min; SSO idle 30 min, SSO max 10 h; Remember Me idle 30 d, max 90 d; refresh token rotation on, max reuse 0 (a reused refresh token revokes the session).
+
+### 3.3 Sessions (oauth2-proxy + Valkey), the BFF
+- Code flow with PKCE (S256) and state/nonce, handled by oauth2-proxy.
+- Cookie `__Host-corroborate_session` (the current configuration names it `__Host-corroborate`): Secure, HttpOnly, SameSite=Lax, Path=/, no Domain. The value is a session ticket; tokens live in Valkey, encrypted with `cookie_secret`.
+- Valkey: no published port; password and ACL; `protected-mode yes`; persistence on for the session DB, so restarts don't log everyone out.
+- Logout: oauth2-proxy `/oauth2/sign_out` with `rd=` set to the Keycloak end-session endpoint (`id_token_hint`), clearing both sessions. "Log out everywhere" = Keycloak user-session revocation + Valkey purge for that `sub`.
+- The browser never sees an access, refresh or ID token.
+
+### 3.4 Application (FastAPI)
+- Listens only on the `internal` network; `TrustedHostMiddleware` with the internal hostnames; Starlette ≥1.1.0.
+- Identity: a single dependency reads `X-Auth-Request-User` (and email for display only). If the header is missing on a protected route → 401. The api trusts it because the network admits only oauth2-proxy; a CI test proves that a spoofed header through the public edge is ignored.
+- Authorisation: every mutating endpoint and privileged read calls OpenFGA `Check` (`05-authorization-model.md`). Deny by default. No role logic hand-coded in handlers beyond calling `require(relation, object)`.
+- Input: Pydantic strict models; length caps; EDTF validated by a parser; URLs validated, with an SSRF guard for capture (workers resolve DNS and refuse private, link-local and metadata ranges; egress allowlist per adapter).
+- Output: JSON only; the SPA renders text as text (no `dangerouslySetInnerHTML`); Markdown in talk pages rendered with a sanitiser and a strict allowlist.
+- Rate limits per account and per IP (Valkey token buckets) on writes, proposals, talk posts and resolve calls.
+
+### 3.5 Authorisation engine (OpenFGA)
+- ≥1.18.0 (CVE-2026-55689). **Check query cache and iterator cache OFF** (CVE-2026-33729, -41131, -48096 are cache-key collisions). Own Postgres datastore, never MySQL or Dolt (CVE-2026-55170, MySQL case-sensitivity). Avoid BatchCheck for decisions until confirmed fixed (CVE-2026-34972). Preshared-key auth between api and OpenFGA; no published port.
+
+### 3.6 Data stores
+Dolt, Postgres (×2) and Valkey: unique credentials per service; least-privilege SQL users (the api's Dolt user cannot `DOLT_RESET --hard`, cannot push or alter remotes; branch-protection logic is enforced by the api and audited); no published ports; encrypted backups.
+
+### 3.7 Frontend
+Static Vite + React build, no server-side rendering. Next.js is rejected because React Server Components had a year of critical bugs: React2Shell (CVE-2025-55182/-66478), then DoS CVE-2026-23864 and -23869, the May 2026 batch including -23870, and the typed-array RCE CVE-2026-126187. A static SPA has no server-side component attack surface. Dependencies locked; `npm audit` and Trivy in CI; Subresource Integrity on built assets.
+
+### 3.8 Supply chain and runtime
+Images pinned by tag (+digest in production); Trivy scan in CI and weekly; containers `read_only: true` where possible, `no-new-privileges`, `cap_drop: [ALL]`, non-root users; secrets via SOPS-encrypted files (production) or a gitignored `.env` (dev); Renovate for update PRs.
+
+## 4. STRIDE summary (selected)
+
+| Boundary | Threat | Control |
+|---|---|---|
+| TB1 | Spoofing identity via injected headers | Edge strips identity and forwarding headers; api only on internal net; CI spoof test |
+| TB1 | CSRF on writes | SameSite=Lax + required custom header + Origin check |
+| TB1 | DoS | CDN shield, CrowdSec, rate limits, cacheable reads, degraded static mode |
+| TB2 | Elevation via a missed authz check | OpenFGA deny-by-default helper; endpoint test matrix (each role × each endpoint) |
+| TB3 | Tampering with `main` | Merges only via the CR workflow; transparency log; audit log; backups |
+| TB4 | SSRF via the capture URL | DNS-resolve-then-check, private-range denylist, egress allowlist, no redirects to private ranges |
+| TB4 | Malicious source content (PDF exploits) | Extraction in a sandboxed worker container (no network after fetch, seccomp, size and time limits, read-only rootfs) |
+| Insider | Rogue reviewer blesses junk | N-approval on hot scopes, audit, after-the-fact reversal by CR, role revocation |
+| Insider | Operator silently rewrites history | Transparency log; published takedown entries; two-person rule for rewrites |
+| Privacy | Doxxing contributors | Pseudonyms; no emails or IPs in data; IP log retention ≤7 days; Keycloak not exposed for enumeration (CVE-2026-23511 class: uniform login error messages) |
+| Privacy | Victim identification | Review checklists; pointers to withdrawn items break; takedown SLA |
+
+## 5. Abuse cases
+- AC1 A fake "court filing" site is proposed as a source → catalog review checks domain ownership and publisher; `derived_from` lineage; after-the-fact rejection cascades (D11).
+- AC2 A brigade floods CRs to bury a timeline → per-account rate limits, new-account review throttling, lock.
+- AC3 Account farm → email verification, PoW CAPTCHA, IP reputation, reviewer eligibility thresholds (accounts are not reviewers by default).
+- AC4 A legal threat demanding removal of a true, sourced event → legal review path (OD-8), counsel, transparency report; never silent removal.
+- AC5 A contributor posts a victim's name in a paraphrase → reviewer rejects; if merged, takedown rewrite + audit.
+- AC6 A session cookie stolen from a contributor's machine → 5-min access tokens; refresh reuse detection; "log out everywhere"; new-device notification email (Keycloak event listener, M5).
+
+## 6. Security test plan (CI gates)
+1. Spoofed `X-Auth-Request-User` to every public route → never authenticated.
+2. Writes without `X-Requested-With` or with a foreign `Origin` → 403.
+3. Role × endpoint matrix from the OpenFGA model → expected allow/deny.
+4. Unknown Host header → rejected at the edge.
+5. Session: logout invalidates the server session (replaying the cookie → 401); refresh reuse revokes.
+6. ZAP baseline scan; Trivy (fail on critical/high with a fix available).
+
+## Not production ready: planned hardening
+
+This document describes the target design. The following are planned and are not yet in place; some gates in §6 depend on them.
+
+- Application-layer controls: OpenFGA-backed authorisation, the capture SSRF guard, per-account and per-IP rate limits, and "log out everywhere", together with the OpenFGA and Dolt services they rely on (§3.3 to §3.6).
+- Edge protections: web application firewall, CrowdSec, rate limiting and a DDoS shield (§3.1).
+- Network restriction of the identity provider's administration interface (§3.2).
+- Automated base image and digest updates (§3.8).
+
+## Open issues
+
+- OD-8: legal review before launch, which the legal review path in AC4 depends on.
