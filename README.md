@@ -1,8 +1,5 @@
 # Corroborate
 
-> Source code is on the [`ai-assisted`](https://github.com/ChrisQGeorge/Corroborate/tree/ai-assisted) branch. This branch
-> holds the design documentation; the setup and test commands below apply to that branch.
-
 Corroborate is a collaborative evidence-linking and timeline platform for public records. It connects time-stamped
 statements from investigative files with independent public records that corroborate, contradict or contextualise
 them, and keeps each connection as a permanent, citable, peer-reviewed object. It points into sources and does not

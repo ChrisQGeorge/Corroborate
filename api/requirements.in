@@ -1,0 +1,4 @@
+fastapi
+starlette>=1.1.0
+uvicorn
+pydantic-settings

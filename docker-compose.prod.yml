@@ -1,0 +1,41 @@
+# PROD overlay: real domain, ACME, no Mailpit, no test user. Start with base + this file ONLY.
+# Start: docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Own project name => own volumes/networks, so envs cannot collide on one box (published ports still can: set a
+# different PUBLIC_PORT/bind, or use separate hosts as docs/design/06 intends).
+# Secrets are files from ./secrets/prod/ (gitignored; see secrets/README.md), mounted at /run/secrets/<name>.
+# No Mailpit, no TEST_USER / TEST_USER_PASSWORD, no tls internal, no .test hosts anywhere in this stack.
+name: corroborate-prod
+
+secrets:
+  kc_admin_password: {file: ./secrets/prod/kc_admin_password}
+  kc_db_password: {file: ./secrets/prod/kc_db_password}
+  valkey_password: {file: ./secrets/prod/valkey_password}
+  oauth2_proxy_client_secret: {file: ./secrets/prod/oauth2_proxy_client_secret}
+  oauth2_proxy_cookie_secret: {file: ./secrets/prod/oauth2_proxy_cookie_secret}
+  smtp_password: {file: ./secrets/prod/smtp_password}      # empty file if the relay needs no auth
+
+services:
+  caddy:
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env.prod}
+      ACME_CA: ${ACME_CA:?set ACME_CA in .env.prod}
+    ports:
+      # PUBLIC_PORT must be 443 here: ACME's TLS-ALPN-01 challenge is answered on 443.
+      - "${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_PORT}:${PUBLIC_PORT}"
+    volumes:
+      - ./caddy/acme:/etc/caddy/env:ro
+
+  keycloak:
+    secrets: [smtp_password]
+    environment:
+      KC_SMTP_HOST: ${KC_SMTP_HOST:?set KC_SMTP_HOST in .env.prod}
+      KC_SMTP_PORT: ${KC_SMTP_PORT:?set KC_SMTP_PORT}
+      KC_SMTP_FROM: ${KC_SMTP_FROM:?set KC_SMTP_FROM}
+      KC_SMTP_AUTH: ${KC_SMTP_AUTH:?set KC_SMTP_AUTH (true|false)}
+      KC_SMTP_USER: ${KC_SMTP_USER:-}
+      KC_SMTP_SSL: ${KC_SMTP_SSL:?set KC_SMTP_SSL (true|false)}
+      KC_SMTP_STARTTLS: ${KC_SMTP_STARTTLS:?set KC_SMTP_STARTTLS (true|false)}
+
+  api:
+    environment:
+      APP_ENV: prod

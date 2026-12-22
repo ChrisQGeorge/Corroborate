@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; display: grid; min-height: 100vh; place-items: center; }
+main { max-width: 32rem; padding: 2rem; text-align: center; }
+.actions { display: flex; gap: 1rem; justify-content: center; }
+.btn, button { padding: .6rem 1.2rem; border: 1px solid currentColor; border-radius: .4rem; font: inherit; color: inherit; background: none; text-decoration: none; cursor: pointer; }
+.btn:not(.secondary) { background: #3b5bdb; border-color: #3b5bdb; color: #fff; }

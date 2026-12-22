@@ -1,0 +1,206 @@
+# Corroborate: BASE (shared services only). Not startable on its own: pick exactly one environment overlay.
+#   dev      scripts/init-secrets.sh && docker compose up -d --build        (.env sets COMPOSE_FILE=base:dev)
+#   staging  docker compose --env-file .env.staging -f docker-compose.yml -f docker-compose.staging.yml up -d --build
+#   prod     docker compose --env-file .env.prod    -f docker-compose.yml -f docker-compose.prod.yml    up -d --build
+# See docs/environments.md. The overlays own: published ports, TLS/ACME, secret SOURCES, SMTP, APP_ENV, project name
+# (so each env gets its own volumes/networks), and every dev-only service (mailpit lives ONLY in the dev overlay).
+# Secrets reach containers as files under /run/secrets/<name> in EVERY env (dev sources them from .env, staging/prod
+# from ./secrets/<env>/); nothing secret is placed in a container's environment block.
+# Networks: `edge` publishes ports (caddy only; mailpit in dev); `internal` is internal:true (no egress, no published ports).
+# Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18, see docs/design/06-operations.md §9.
+
+name: corroborate
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+
+# Secret SOURCES (environment: or file:) are defined by each overlay; services only name them here.
+volumes:
+  caddy_data: {}      # holds Caddy's local CA (root key!) - never mount elsewhere
+  caddy_config: {}
+  keycloak_db: {}
+  valkey_data: {}
+
+services:
+  caddy:
+    <<: *hardened
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    # Runs as root WITHOUT any capability (cap_drop ALL; port 8443 is unprivileged) so the named volumes stay writable.
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in the env file}
+      PUBLIC_PORT: ${PUBLIC_PORT:?set PUBLIC_PORT in the env file}
+      PUBLIC_HOSTPORT: ${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT (host, plus :port unless 443) in the env file}
+      HSTS_VALUE: ${HSTS_VALUE:?set HSTS_VALUE in the env file}
+    # ports + /etc/caddy/env (tls/ACME snippets) come from the environment overlay.
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge, internal]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 $${PUBLIC_PORT}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      keycloak: {condition: service_healthy}
+      oauth2-proxy: {condition: service_healthy}
+      api: {condition: service_started}
+      web: {condition: service_started}
+
+  keycloak-db:
+    <<: *hardened
+    image: postgres:17.12-alpine3.25@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    user: "70:70"                       # postgres uid: skips the root->gosu entrypoint path so cap_drop ALL works
+    read_only: true
+    tmpfs: ["/tmp", "/run/postgresql"]
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD_FILE: /run/secrets/kc_db_password
+    secrets: [kc_db_password]
+    volumes: ["keycloak_db:/var/lib/postgresql/data"]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    <<: *hardened
+    image: quay.io/keycloak/keycloak:26.6.4@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4
+    # NOT read_only: `start` (non-optimized) runs the Quarkus build step at boot and writes under /opt/keycloak.
+    # TODO: bake an optimized image (kc.sh build) and then set read_only: true + tmpfs /tmp.
+    # Runs as uid 1000 (image default); no capabilities needed.
+    command:
+      - start
+      - --import-realm
+      - --db=postgres
+      - --db-url=jdbc:postgresql://keycloak-db:5432/keycloak
+      - --db-username=keycloak
+      - --hostname=https://${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT}/auth
+      - --http-relative-path=/auth
+      - --http-enabled=true            # plain HTTP, internal network only; TLS terminates at Caddy
+      - --proxy-headers=xforwarded     # trusted because only Caddy can reach this port (internal network)
+      - --health-enabled=true
+      # Features off = the 2026 CVE surface (Authorization Services/UMA, JWT grant, token exchange, device/CIBA, scripts ...).
+      - --features-disabled=authorization,admin-fine-grained-authz,jwt-authorization-grant,token-exchange,token-exchange-standard,token-exchange-external-internal,ciba,device-flow,docker,impersonation,kerberos,scripts,dpop,instagram-broker,ipa-tuura-federation,kubernetes-service-accounts,scim-api,spiffe,openapi,client-auth-federated,cimd,oid4vc-vci,oid4vc-vci-preauth-code,workflows,organization,identity-brokering-api
+    # File secrets -> env INSIDE the container only (Keycloak has no *_FILE options); never in the compose environment
+    # block, so `docker inspect` does not show them. OAUTH2_PROXY_CLIENT_SECRET and KC_SMTP_PASSWORD are substituted
+    # into the realm import (${...}); smtp_password is optional (dev has no SMTP auth).
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/kc_admin_password)"
+        export KC_DB_PASSWORD="$$(cat /run/secrets/kc_db_password)"
+        export OAUTH2_PROXY_CLIENT_SECRET="$$(cat /run/secrets/oauth2_proxy_client_secret)"
+        export KC_SMTP_PASSWORD="$$(cat /run/secrets/smtp_password 2>/dev/null || true)"
+        exec /opt/keycloak/bin/kc.sh "$$@"
+      - kc
+    secrets: [kc_admin_password, kc_db_password, oauth2_proxy_client_secret]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN:-kcadmin}
+      # Realm import substitution (keycloak/realm-corroborate.json). SMTP_* are set by the overlay.
+      PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST}
+      PUBLIC_HOSTPORT: ${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT}
+      # `external` = TLS required except from private (docker) addresses, which oauth2-proxy's back-channel needs.
+      # `all` would break that http://keycloak:8080 token call; do not set it without moving the back-channel to TLS.
+      KC_SSL_REQUIRED: ${KC_SSL_REQUIRED:-external}
+    volumes:
+      - ./keycloak/realm-corroborate.json:/opt/keycloak/data/import/realm-corroborate.json:ro
+    networks: [internal]
+    healthcheck:
+      # image has no curl: bash /dev/tcp against the management port (9000, health lives under the relative path)
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": \"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      keycloak-db: {condition: service_healthy}
+
+  valkey:
+    <<: *hardened
+    image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    user: "999:999"
+    read_only: true
+    tmpfs: ["/tmp"]
+    secrets: [valkey_password]
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$(cat /run/secrets/valkey_password)\" --appendonly yes --dir /data --protected-mode yes"]
+    volumes: ["valkey_data:/data"]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/valkey_password)\" valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  oauth2-proxy:
+    <<: *hardened
+    # alpine variant only because the distroless image has no shell/wget for a healthcheck.
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6-alpine@sha256:398b6e2ee5b8c9d61ae8f099236568b9eae9cdc28f5645542bb1e03d57d477ed
+    user: "65532:65532"
+    read_only: true
+    tmpfs: ["/tmp"]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        export OAUTH2_PROXY_CLIENT_SECRET="$$(cat /run/secrets/oauth2_proxy_client_secret)"
+        export OAUTH2_PROXY_COOKIE_SECRET="$$(cat /run/secrets/oauth2_proxy_cookie_secret)"
+        export OAUTH2_PROXY_REDIS_PASSWORD="$$(cat /run/secrets/valkey_password)"
+        exec /bin/oauth2-proxy "$$@"
+      - oauth2-proxy
+    command: ["--config=/etc/oauth2-proxy/oauth2-proxy.cfg"]
+    secrets: [oauth2_proxy_client_secret, oauth2_proxy_cookie_secret, valkey_password]
+    environment:
+      # Per-environment URLs (were hardcoded in the cfg); all derived from PUBLIC_HOSTPORT in the env file.
+      OAUTH2_PROXY_OIDC_ISSUER_URL: https://${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT}/auth/realms/corroborate
+      OAUTH2_PROXY_LOGIN_URL: https://${PUBLIC_HOSTPORT}/auth/realms/corroborate/protocol/openid-connect/auth
+      OAUTH2_PROXY_REDIRECT_URL: https://${PUBLIC_HOSTPORT}/oauth2/callback
+      OAUTH2_PROXY_WHITELIST_DOMAINS: ${PUBLIC_HOSTPORT}
+    volumes:
+      - ./oauth2-proxy/oauth2-proxy.cfg:/etc/oauth2-proxy/oauth2-proxy.cfg:ro
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4180/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      keycloak: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+
+  api:
+    <<: *hardened
+    build: ./api
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      ALLOWED_HOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST},api   # APP_ENV comes from the overlay
+    networks: [internal]
+    # healthcheck: defined by the api Dockerfile (HEALTHCHECK on /healthz over localhost).
+
+  web:
+    <<: *hardened
+    build: ./web
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [internal]
+    # healthcheck: defined by the web Dockerfile.
+
+# TODO: openfga (>=1.18, caches OFF, own postgres datastore, NOT mysql/dolt)
+# TODO: dolt (sql-server, internal network only)
