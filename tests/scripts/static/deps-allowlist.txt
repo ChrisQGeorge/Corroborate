@@ -1,0 +1,3 @@
+# deps-exist allowlist. One entry per line: `<check>:<name>  # reason: <why> expires: YYYY-MM-DD`
+# <check> is one of: new, few-releases, single-release, no-repo, low-downloads, typosquat, unpinned, url (or * for all).
+# An entry with no reason/expires, or an expired one, fails the run (same rule as check-ignores.sh). Never add an entry to silence a 404.

@@ -1,0 +1,7 @@
+# semgrep ignore (same syntax as .gitignore). Only paths that are not our code.
+node_modules/
+dist/
+tests/
+docs/
+.git/
+.semgrep/

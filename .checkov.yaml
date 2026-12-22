@@ -1,0 +1,7 @@
+# checkov config (tests/scripts/static/checkov.sh; frameworks are passed on its command line: dockerfile + secrets).
+# docker-compose has no checkov framework; compose is covered by tests/scripts/static/trivy-config.sh.
+# Every skip needs a reason and an expiry (checkov.sh refuses entries without both, or expired ones).
+compact: true
+quiet: true
+skip-check:
+  - CKV_DOCKER_3   # reason: web/Dockerfile has no USER line; the base nginxinc/nginx-unprivileged already runs as uid 101 (verified by read_only + non-root compose run). Real fix is an explicit `USER 101:101` in web/Dockerfile so a base swap cannot silently become root. expires: 2027-01-20

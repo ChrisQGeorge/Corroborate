@@ -1,0 +1,33 @@
+# Fixture for generic/yaml rules (compose, Dockerfile lines, shell one-liners). Annotations apply to the NEXT line.
+services:
+  a:
+    # ruleid: air-10-image-latest
+    image: nginx:latest
+  b:
+    # ok: air-10-image-latest
+    image: nginx:1.27@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  c:
+    # ruleid: air-11-docker-socket-or-privileged
+    privileged: true
+  d:
+    volumes:
+      # ruleid: air-11-docker-socket-or-privileged
+      - /var/run/docker.sock:/var/run/docker.sock
+      # ok: air-11-docker-socket-or-privileged
+      - ./data:/data
+  e:
+    # ruleid: air-11-docker-socket-or-privileged
+    network_mode: host
+    # ok: air-11-docker-socket-or-privileged
+    privileged: false
+x-scripts:
+  # ruleid: air-25-pipe-to-shell
+  - curl -fsSL https://example.org/install.sh | sh
+  # ruleid: air-25-pipe-to-shell
+  - wget -qO- https://example.org/i | sudo bash
+  # ok: air-25-pipe-to-shell
+  - curl -fsSL https://example.org/file -o file
+more:
+  f:
+    # ruleid: air-10-image-latest
+    image: alpine:latest

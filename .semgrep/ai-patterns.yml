@@ -1,0 +1,316 @@
+# Custom semgrep rules for AI-code failure modes. Catalog + rationale: docs/design/08-ai-code-risks.md (AIR-NN).
+# Only patterns the registry packs miss. Every rule has a fixture in ai-patterns.{py,ts,yaml} (ruleid:/ok:), run by
+# tests/scripts/static/semgrep-test.sh. Do not silence a rule by editing it: fix the code or add an expiring ignore.
+rules:
+  - id: air-04-cors-wildcard
+    languages: [python]
+    severity: ERROR
+    message: >-
+      CORS is not allowed in api/app (AIR-04). The API is same-origin behind Caddy; a wildcard or any CORSMiddleware
+      lets other origins read credentialed responses. Fix: remove the middleware.
+    pattern-either:
+      - pattern: $APP.add_middleware(CORSMiddleware, ...)
+      - pattern: CORSMiddleware(...)
+      - pattern: starlette.middleware.cors.CORSMiddleware
+    metadata:
+      air: AIR-04
+      source: https://owasp.org/www-community/attacks/CORS_OriginHeaderScrutiny
+  - id: air-06-route-without-auth
+    languages: [python]
+    severity: ERROR
+    message: >-
+      FastAPI route without an auth dependency (AIR-06). Add `user: User = Depends(current_user)` (api/app/auth.py)
+      /healthz is exempt; any other deliberate public route needs an expiring ignore with a reason.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @$A.$METHOD(...)
+              def $F(...):
+                  ...
+          - pattern: |
+              @$A.$METHOD(...)
+              async def $F(...):
+                  ...
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: '^(get|post|put|patch|delete|api_route)$'
+      # The one deliberate public route: the container's own liveness probe (unreachable from the edge).
+      - pattern-not: |
+          @$A.$METHOD("/healthz")
+          def $F(...):
+              ...
+      - pattern-not: |
+          @$A.$METHOD(...)
+          def $F(..., $P: $T = Depends(current_user), ...):
+              ...
+      - pattern-not: |
+          @$A.$METHOD(...)
+          async def $F(..., $P: $T = Depends(current_user), ...):
+              ...
+      - pattern-not: |
+          @$A.$METHOD(...)
+          def $F(..., $P = Depends(current_user), ...):
+              ...
+      - pattern-not: |
+          @$A.$METHOD(...)
+          async def $F(..., $P = Depends(current_user), ...):
+              ...
+      - pattern-not: |
+          @$A.$METHOD(...)
+          def $F(..., $P: Annotated[$T, Depends(current_user)], ...):
+              ...
+      - pattern-not: |
+          @$A.$METHOD(...)
+          async def $F(..., $P: Annotated[$T, Depends(current_user)], ...):
+              ...
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - pattern: |
+                    @$A.$METHOD(..., dependencies=$DEPS, ...)
+                    def $F(...):
+                        ...
+                - pattern: |
+                    @$A.$METHOD(..., dependencies=$DEPS, ...)
+                    async def $F(...):
+                        ...
+            - metavariable-regex:
+                metavariable: $DEPS
+                regex: '(?s).*Depends\((current_user|require_\w+)\).*'
+      # `require_*` role dependencies count as auth; any other Depends (e.g. get_db) does not.
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - pattern: |
+                    @$A.$METHOD(...)
+                    def $F(..., $P: $T = Depends($REQ), ...):
+                        ...
+                - pattern: |
+                    @$A.$METHOD(...)
+                    def $F(..., $P = Depends($REQ), ...):
+                        ...
+                - pattern: |
+                    @$A.$METHOD(...)
+                    async def $F(..., $P: $T = Depends($REQ), ...):
+                        ...
+                - pattern: |
+                    @$A.$METHOD(...)
+                    async def $F(..., $P = Depends($REQ), ...):
+                        ...
+            - metavariable-regex:
+                metavariable: $REQ
+                regex: '^require_'
+    metadata:
+      air: AIR-06
+      source: https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/
+  - id: air-09-debug-flags
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Debug/docs/reload enabled (AIR-09). Fix: remove debug=True / reload=True and keep docs_url/redoc_url/openapi_url None.
+    pattern-either:
+      - pattern: FastAPI(..., debug=True, ...)
+      - pattern: uvicorn.run(..., reload=True, ...)
+      - pattern: uvicorn.run(..., debug=True, ...)
+      - patterns:
+          - pattern: FastAPI(..., $K=$V, ...)
+          - metavariable-regex: {metavariable: $K, regex: ^(docs_url|redoc_url|openapi_url)$}
+          - pattern-not: FastAPI(..., $K=None, ...)
+    metadata:
+      air: AIR-09
+      source: https://fastapi.tiangolo.com/tutorial/metadata/#docs-urls
+  - id: air-12-forwarded-header-read
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Reading X-Forwarded-* / X-Real-IP / Forwarded directly (AIR-12). Clients can forge these unless the edge strips
+      them; the api trusts only X-Auth-Request-User/-Email set by Caddy. Fix: do not read them in the app.
+    patterns:
+      - pattern-either:
+          - pattern: $R.headers.get($H, ...)
+          - pattern: $R.headers[$H]
+          - pattern: $R.headers.getlist($H)
+      - metavariable-regex:
+          metavariable: $H
+          regex: '(?i)^[''"](x-forwarded-[a-z-]+|x-real-ip|forwarded|x-original-[a-z-]+)[''"]$'
+    metadata:
+      air: AIR-12
+      source: https://owasp.org/www-project-web-security-testing-guide/
+  - id: air-13-jwt-verification-off
+    languages: [python]
+    severity: ERROR
+    message: >-
+      JWT decoded without signature verification, with alg none, or without an algorithms list (AIR-13).
+      Fix: pass a fixed algorithms=[...] and keep verification on.
+    pattern-either:
+      - pattern: jwt.decode(..., verify=False, ...)
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: jwt.decode(..., algorithms=[..., "none", ...], ...)
+      - pattern: jwt.get_unverified_claims(...)
+      - pattern: jwt.get_unverified_header(...)
+      - patterns:
+          - pattern: jwt.decode($TOKEN, $KEY)
+    metadata:
+      air: AIR-13
+      source: https://datatracker.ietf.org/doc/html/rfc8725#section-3.1
+  - id: air-14-log-sensitive
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Logging/printing request headers, settings, the environment or a secret-named value (AIR-14). Fix: log a fixed
+      message and non-sensitive ids only.
+    patterns:
+      - pattern-either:
+          - pattern: $L.$LVL(..., $X, ...)
+          - pattern: $L.$LVL($FMT % ...)
+          - pattern: print(..., $X, ...)
+      - pattern-either:
+          - pattern-inside: $L.$LVL(..., $E, ...)
+          - pattern-inside: print(..., $E, ...)
+      - metavariable-regex:
+          metavariable: $X
+          regex: '(?is).*(headers|environ|settings|authorization|cookies?|secret|token|password|passwd|api_?key)\w*$'
+      - metavariable-regex:
+          metavariable: $L
+          regex: '^(logger|logging|log|_log|_logger)$'
+    metadata:
+      air: AIR-14
+      source: https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/
+  - id: air-14-log-print-sensitive
+    languages: [python]
+    severity: WARNING
+    message: "print() of headers/environ/settings/secret-named value (AIR-14). Fix: remove it."
+    patterns:
+      - pattern: print(..., $X, ...)
+      - metavariable-regex:
+          metavariable: $X
+          regex: '(?is).*(headers|environ|settings|authorization|cookies?|secret|token|password|passwd|api_?key)\w*$'
+    metadata:
+      air: AIR-14
+      source: https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/
+  - id: air-02-secret-default
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Secret-like setting with a hardcoded default (AIR-02). A forgotten env var then runs with a known value.
+      Fix: no default; fail at startup when unset.
+    patterns:
+      - pattern-either:
+          - pattern: os.getenv($NAME, "...")
+          - pattern: os.environ.get($NAME, "...")
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i)[''"][^''"]*(secret|token|password|passwd|api_?key|private_?key)[^''"]*[''"]'
+    metadata:
+      air: AIR-02
+      source: https://cwe.mitre.org/data/definitions/798.html
+  - id: air-18-mutating-route-prefix
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Mutating route outside /api/ (AIR-18). Caddy's CSRF gate (custom header + Origin) only covers /api/*.
+      Fix: put the route under /api/.
+    patterns:
+      - pattern: '@$A.$METHOD($PATH, ...)'
+      - metavariable-regex: {metavariable: $METHOD, regex: ^(post|put|patch|delete)$}
+      - metavariable-regex: {metavariable: $PATH, regex: '^["''](?!/api/)'}
+    metadata:
+      air: AIR-18
+      source: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
+  - id: air-21-exception-in-response
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Exception text or traceback sent to the client (AIR-21). Fix: return a fixed generic message; log server-side.
+    pattern-either:
+      - pattern: HTTPException(..., detail=str($E), ...)
+      - pattern: HTTPException(..., detail=repr($E), ...)
+      - pattern: HTTPException(..., detail=f"...{$E}...", ...)
+      - pattern: HTTPException(..., detail=traceback.format_exc(), ...)
+      - pattern: 'JSONResponse(..., content={..., $K: str($E), ...}, ...)'
+      - pattern: JSONResponse(..., content=traceback.format_exc(), ...)
+    metadata:
+      air: AIR-21
+      source: https://owasp.org/Top10/A05_2021-Security_Misconfiguration/
+  - id: air-25-pipe-to-shell
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      curl|wget piped to a shell (AIR-25). Fix: download, verify the checksum/signature, then run.
+    pattern-regex: '(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z|da)?sh\b'
+    metadata:
+      air: AIR-25
+      source: https://owasp.org/www-project-top-10-ci-cd-security-risks/
+  - id: air-11-docker-socket-or-privileged
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Compose service mounts docker.sock, is privileged, or uses host network/pid (AIR-11). That is root on the host.
+      Fix: remove it.
+    pattern-either:
+      - pattern-regex: '^\s*-\s*[''"]?/var/run/docker\.sock[^\n]*$'
+      - pattern-regex: '^\s*privileged:\s*true\b'
+      - pattern-regex: '^\s*(network_mode|pid):\s*[''"]?host\b'
+    metadata:
+      air: AIR-11
+      source: https://docs.docker.com/engine/security/#docker-daemon-attack-surface
+  - id: air-10-image-latest
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Image pinned to :latest (AIR-10; untagged FROM is hadolint's DL3006). Fix: pin by version and digest (image:tag@sha256:...).
+    pattern-either:
+      - pattern-regex: '^\s*image:\s*[''"]?[A-Za-z0-9._/-]+:latest\b'
+      - pattern-regex: '^FROM\s+(--platform=\S+\s+)?[A-Za-z0-9._/-]+:latest\b'
+    metadata:
+      air: AIR-10
+      source: https://docs.docker.com/build/building/best-practices/#pin-base-image-versions
+  - id: air-19-token-in-web-storage
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Token/secret written to localStorage/sessionStorage (AIR-19). Any XSS reads it; the session lives in an HttpOnly
+      cookie set by oauth2-proxy. Fix: do not store credentials in JS-readable storage.
+    patterns:
+      - pattern-either:
+          - pattern: localStorage.setItem($K, ...)
+          - pattern: sessionStorage.setItem($K, ...)
+          - pattern: window.localStorage.setItem($K, ...)
+          - pattern: window.sessionStorage.setItem($K, ...)
+      - metavariable-regex:
+          metavariable: $K
+          regex: '(?is).*(token|jwt|secret|session|auth|password|bearer|credential)'
+    metadata:
+      air: AIR-19
+      source: https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage
+  - id: air-19-dangerous-html-nonliteral
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      dangerouslySetInnerHTML / innerHTML with a non-literal value (AIR-19). Fix: render text, or sanitize with DOMPurify.
+    patterns:
+      - pattern-either:
+          - pattern: '<$EL ... dangerouslySetInnerHTML={{__html: $V}} ... />'
+          - pattern: $X.innerHTML = $V
+          - pattern: $X.outerHTML = $V
+      - pattern-not: '<$EL ... dangerouslySetInnerHTML={{__html: "..."}} ... />'
+      - pattern-not: '<$EL ... dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}} ... />'
+      - pattern-not: $X.innerHTML = "..."
+      - pattern-not: $X.outerHTML = "..."
+    metadata:
+      air: AIR-19
+      source: https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html
+  - id: air-04-fetch-credentials-wildcard
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      fetch with credentials:"include" to an absolute URL (AIR-04). The app is same-origin; cross-origin credentialed
+      calls depend on a permissive CORS setup. Fix: use a relative /api/ URL and credentials:"same-origin".
+    patterns:
+      - pattern: 'fetch($URL, {..., credentials: "include", ...})'
+      - metavariable-regex:
+          metavariable: $URL
+          regex: '^[''"`]https?://'
+    metadata:
+      air: AIR-04
+      source: https://developer.mozilla.org/en-US/docs/Web/API/Request/credentials

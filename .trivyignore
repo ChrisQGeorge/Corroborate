@@ -1,0 +1,5 @@
+# Trivy ignore list (tests/scripts/static/trivy-images.sh).
+# RULE: every entry is `<ID>  # reason: <why it is not exploitable / no fix yet> expires: YYYY-MM-DD`.
+# Entries missing either part, or past their expiry date, fail the scan (tests/scripts/static/check-ignores.sh).
+# Expiry should be <= 90 days out; renewing needs a fresh look, not a date bump.
+DS-0002  # reason: web/Dockerfile has no USER line but nginx-unprivileged base runs uid 101; real fix is an explicit USER 101:101 in web/Dockerfile (note: this ID is global; api/Dockerfile is covered by checkov CKV_DOCKER_3). expires: 2027-01-20

@@ -1,0 +1,6 @@
+# Curated list of very popular npm names used for typosquat distance checks. Offline, no pinned top-N feed exists.
+react react-dom react-router react-router-dom next vue angular lodash underscore express axios moment dayjs chalk commander debug
+webpack vite rollup esbuild typescript eslint prettier jest mocha chai vitest tailwindcss postcss autoprefixer sass
+babel uuid yargs minimist glob rimraf mkdirp semver tslib zod zustand redux react-redux mobx swr jquery bootstrap
+dotenv cors body-parser cookie-parser jsonwebtoken bcrypt passport mongoose sequelize prisma socket.io ws node-fetch cross-env
+classnames clsx date-fns rxjs core-js inherits ms qs isarray readable-stream string-decoder safe-buffer
