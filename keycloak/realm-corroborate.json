@@ -30,6 +30,9 @@
   "ssoSessionMaxLifespanRememberMe": 7776000,
   "passwordPolicy": "length(12) and notUsername and notEmail and passwordBlacklist(common-passwords.txt)",
   "actionTokenGeneratedByUserLifespan": 300,
+  "attributes": {
+    "actionTokenGeneratedByUserLifespan.verify-email": "3600"
+  },
   "webAuthnPolicyRpEntityName": "Corroborate",
   "webAuthnPolicyRpId": "${PUBLIC_HOST}",
   "webAuthnPolicySignatureAlgorithms": ["ES256", "RS256"],
@@ -162,21 +165,21 @@
     {"alias": "registration form", "description": "Registration form", "providerId": "form-flow", "topLevel": false, "builtIn": true, "authenticationExecutions": [{"authenticator": "registration-user-creation", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false}, {"authenticator": "registration-password-action", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 50, "userSetupAllowed": false}, {"authenticator": "registration-recaptcha-action", "authenticatorFlow": false, "requirement": "DISABLED", "priority": 60, "userSetupAllowed": false}, {"authenticator": "registration-terms-and-conditions", "authenticatorFlow": false, "requirement": "DISABLED", "priority": 70, "userSetupAllowed": false}]},
     {"alias": "reset credentials", "description": "Reset credentials for a user if they forgot their password or something", "providerId": "basic-flow", "topLevel": true, "builtIn": true, "authenticationExecutions": [{"authenticator": "reset-credentials-choose-user", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false}, {"authenticator": "reset-credential-email", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false}, {"authenticator": "reset-password", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 30, "userSetupAllowed": false}, {"authenticatorFlow": true, "requirement": "CONDITIONAL", "priority": 40, "flowAlias": "Reset - Conditional OTP", "userSetupAllowed": false}]},
     {"alias": "reset-credentials-mfa", "description": "Reset credentials for a user if they forgot their password or something", "providerId": "basic-flow", "topLevel": true, "builtIn": false, "authenticationExecutions": [{"authenticator": "reset-credentials-choose-user", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false}, {"authenticator": "reset-credential-email", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false}, {"authenticatorFlow": true, "requirement": "CONDITIONAL", "priority": 30, "flowAlias": "reset-mfa privileged needs passkey", "userSetupAllowed": false}, {"authenticator": "reset-password", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 40, "userSetupAllowed": false}, {"authenticatorFlow": true, "requirement": "CONDITIONAL", "priority": 41, "flowAlias": "reset-credentials-mfa Reset - Conditional OTP", "userSetupAllowed": false}]},
-    {"alias": "reset-credentials-mfa Reset - Conditional OTP", "description": "Flow to determine if the OTP should be reset or not. Set to REQUIRED to force.", "providerId": "basic-flow", "topLevel": false, "builtIn": false, "authenticationExecutions": [{"authenticator": "conditional-user-configured", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false}, {"authenticator": "reset-otp", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false}]},
+    {"alias": "reset-credentials-mfa Reset - Conditional OTP", "description": "Flow to determine if the OTP should be reset or not. Set to REQUIRED to force.", "providerId": "basic-flow", "topLevel": false, "builtIn": false, "authenticationExecutions": [{"authenticator": "conditional-user-configured", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false}, {"authenticator": "auth-otp-form", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false}]},
     {"alias": "reset-mfa privileged needs passkey", "description": "Refuses accounts with the privileged realm role", "providerId": "basic-flow", "topLevel": false, "builtIn": false, "authenticationExecutions": [{"authenticatorConfig": "reset-mfa privileged role", "authenticator": "conditional-user-role", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 0, "userSetupAllowed": false}, {"authenticatorConfig": "reset-mfa deny", "authenticator": "deny-access-authenticator", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 1, "userSetupAllowed": false}]},
     {"alias": "saml ecp", "description": "SAML ECP Profile Authentication Flow", "providerId": "basic-flow", "topLevel": true, "builtIn": true, "authenticationExecutions": [{"authenticator": "http-basic-authenticator", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false}]}
   ],
   "authenticatorConfig": [
     {"alias": "browser-conditional-credential", "config": {"credentials": "webauthn-passwordless"}},
     {"alias": "browser-mfa browser-conditional-credential", "config": {"credentials": "webauthn-passwordless"}},
-    {"alias": "browser-mfa deny", "config": {"denyErrorMessage": "Sign in with a passkey."}},
+    {"alias": "browser-mfa deny", "config": {"denyErrorMessage": "Sign in with a passkey. If none is registered, contact the operator."}},
     {"alias": "browser-mfa no passkey used", "config": {"credentials": "webauthn-passwordless", "included": "false"}},
     {"alias": "browser-mfa privileged role", "config": {"condUserRole": "privileged", "negate": "false"}},
     {"alias": "create unique user config", "config": {"require.password.update.after.registration": "false"}},
     {"alias": "first-broker-login-conditional-credential", "config": {"credentials": "webauthn-passwordless"}},
-    {"alias": "grant-mfa deny", "config": {"denyErrorMessage": "Sign in with a passkey."}},
+    {"alias": "grant-mfa deny", "config": {"denyErrorMessage": "Sign in with a passkey. If none is registered, contact the operator."}},
     {"alias": "grant-mfa privileged role", "config": {"condUserRole": "privileged", "negate": "false"}},
-    {"alias": "reset-mfa deny", "config": {"denyErrorMessage": "Sign in with a passkey."}},
+    {"alias": "reset-mfa deny", "config": {"denyErrorMessage": "Sign in with a passkey. If none is registered, contact the operator."}},
     {"alias": "reset-mfa privileged role", "config": {"condUserRole": "privileged", "negate": "false"}},
     {"alias": "review profile config", "config": {"update.profile.on.first.login": "missing"}}
   ]

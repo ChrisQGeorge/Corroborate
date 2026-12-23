@@ -440,3 +440,31 @@ def test_the_denial_is_reached(realm):
     assert reset.index("reset-credential-email") < reset.index("reset-mfa privileged needs passkey") < reset.index(
         "reset-password")
     assert _steps(realm, "direct-grant-mfa")[-1][0] == "grant-mfa privileged needs passkey"
+
+
+def test_recovery_by_mail_never_replaces_the_one_time_code():
+    realm = json.loads(REALM_FILE.read_text())
+    flows = {f["alias"]: f for f in realm["authenticationFlows"]}
+
+    def steps(alias):
+        for e in flows[alias]["authenticationExecutions"]:
+            if e.get("flowAlias"):
+                yield from steps(e["flowAlias"])
+            else:
+                yield e["authenticator"]
+
+    used = list(steps(realm["resetCredentialsFlow"]))
+    assert "reset-otp" not in used and "auth-otp-form" in used
+
+
+def test_verification_links_outlast_reset_links():
+    realm = json.loads(REALM_FILE.read_text())
+    verify = int(realm["attributes"]["actionTokenGeneratedByUserLifespan.verify-email"])
+    assert realm["actionTokenGeneratedByUserLifespan"] < verify <= 3600
+
+
+def test_keycloak_is_healthy_only_when_the_realm_answers():
+    text = (ROOT / "docker-compose.yml").read_text()
+    block = text[text.index("\n  keycloak:\n"):text.index("\n  valkey:\n")]
+    check = block[block.index("healthcheck:"):]
+    assert "/auth/health/ready" in check and "/auth/realms/corroborate" in check

@@ -25,12 +25,12 @@ def median_gap(a: list, b: list) -> float:
     return abs(statistics.median(a) - statistics.median(b))
 
 
-def judge(name: str, seed: int, times: dict) -> dict:
+def judge(name: str, seed: int, times: dict, floor_ms: float = 10.0) -> dict:
     rng = random.Random(seed + 1)
     draws = sorted(median_gap(rng.choices(times["existing"], k=SAMPLES), rng.choices(times["control"], k=SAMPLES))
                    for _ in range(RESAMPLES))
     noise = draws[int(0.95 * RESAMPLES) - 1]
-    tolerance = max(3 * noise, 10.0)
+    tolerance = max(3 * noise, floor_ms)
     existing = statistics.median(times["existing"])
     gap = median_gap(times["existing"], times["unknown"])
     report = {"test": name, "seed": seed, "n": {a: len(times[a]) for a in ARMS},

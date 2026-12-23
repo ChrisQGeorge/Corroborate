@@ -3,12 +3,15 @@
     tests/stack/run-live.sh tests/stack/test_realm_recovery_live.py
 """
 import json
+import re
+import statistics
 import time
 
 import pytest
 
 from flows import (REALM, account_api, account_tokens, action_link, action_page, app_login, email_of, follow_action_link, go,
-                   mail_to, me, new_name, new_password, request_reset, set_password, signed_in, wait_mail)
+                   mail_to, me, new_name, new_password, request_reset, set_password, signed_in, wait_mail, app_login_page)
+from ops_login import totp
 from realm_fixtures import accounts, browser, realm_setting  # noqa: F401
 
 COOLDOWN = 31  # seconds between two reset mails to one account (server default 30)
@@ -140,4 +143,68 @@ def test_account_api_cannot_change_the_email_directly(browser, accounts):
     body = account_api(client, token, "GET", "/").json()
     body.pop("userProfileMetadata", None)
     account_api(client, token, "POST", "/", json={**body, "email": email_of(new_name("direct"))})
+    assert accounts.representation(user["id"])["email"] == user["email"]
+
+
+FLOOR = 0.2  # seconds the reset request takes at least
+
+
+def reset_seconds(client, name: str) -> float:
+    """Time of the reset POST alone."""
+    login = app_login_page(client)
+    action = go(client, login.link(r"login-actions/reset-credentials")).form("kc-reset-password-form")
+    started = time.monotonic()
+    response = client.post(action, data={"username": name})
+    assert response.status_code in (200, 302)
+    return time.monotonic() - started
+
+
+def test_reset_request_takes_the_same_time_for_both_kinds_of_name(browser, accounts):
+    pairs = [(accounts.create()["name"], new_name()) for _ in range(12)]
+    times = {0: [], 1: []}
+    for pair in pairs:
+        for arm, name in enumerate(pair):
+            times[arm].append(reset_seconds(browser(), name))
+    assert min(times[0] + times[1]) >= FLOOR - 0.01, times
+    assert abs(statistics.median(times[0]) - statistics.median(times[1])) < 0.02, times
+
+
+def test_reset_request_does_not_wait_for_the_mail_server(browser, mailpit, accounts, stack):
+    user = accounts.create()
+    client = browser()
+    stack.compose("pause", "mailpit")
+    try:
+        assert reset_seconds(client, user["name"]) < 3
+    finally:
+        stack.compose("unpause", "mailpit")
+
+
+def test_recovery_by_mail_asks_for_the_existing_one_time_code(browser, mailpit, accounts):
+    user = accounts.create("otp")
+    client = signed_in(browser(), user["name"], user["password"])
+    page = action_page(client, "CONFIGURE_TOTP")
+    page = go(client, page.link(r"mode=manual"))
+    secret = re.search(r'name="totpSecret"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*name="totpSecret"', page.text)
+    secret = secret.group(1) or secret.group(2)
+    go(client, page.form("kc-totp-settings-form"), {"totp": totp(secret), "totpSecret": secret, "userLabel": "t"})
+    other = browser()
+    link = reset_link(browser, mailpit, user, requester=other)
+    page = follow_action_link(other, link)
+    page = set_password(other, page, new_password()) if page.form("kc-passwd-update-form") else page
+    assert not page.form("kc-totp-settings-form"), "the mailed link offers to replace the one-time code"
+    assert page.form("kc-otp-login-form"), (page.status, page.url.split("?")[0])
+    assert me(other) == 401
+
+
+def test_an_unconfirmed_email_change_does_not_block_sign_in(browser, mailpit, accounts):
+    user = accounts.create("typo")
+    client = signed_in(browser(), user["name"], user["password"])
+    form = action_page(client, "UPDATE_EMAIL").form("kc-update-email-form")
+    changed = email_of(new_name("mistyped"))
+    go(client, form, {"email": changed})
+    wait_mail(mailpit, changed)
+    other = browser()
+    page = app_login(other, user["name"], user["password"])
+    assert not page.form("kc-update-email-form"), "sign-in is held on the email form"
+    assert me(other) == 200
     assert accounts.representation(user["id"])["email"] == user["email"]

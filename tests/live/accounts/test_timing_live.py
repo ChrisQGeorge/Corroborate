@@ -82,7 +82,7 @@ def test_reset_request_timing(browser, mailpit, reset_pools):
         if counted:
             times[arm].append(response.elapsed.total_seconds() * 1000)
     assert mailpit.messages(), "no reset mail was sent: the existing arm did not send"
-    report = judge("reset", seed, times)
+    report = judge("reset", seed, times, floor_ms=2.0)  # the request has a fixed minimum time
     if report["verdict"] == "inconclusive":
         pytest.skip(f"inconclusive: {report}")
     assert report["verdict"] == "pass", report
