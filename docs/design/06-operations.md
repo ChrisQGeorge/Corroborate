@@ -87,6 +87,7 @@ Third-party images in the Compose files are pinned as `tag@digest`; the digests 
 | valkey | `valkey/valkey:9.2.2-alpine3.25` | |
 | caddy | `caddy:2.11.9-alpine` | |
 | keycloak-db | `postgres:17.12-alpine3.25` | 18.x exists; 17 is kept because 18 changes the data-directory layout |
+| web (final stage), ratelimit | `quay.io/nginx/nginx-unprivileged:1.31.11-alpine3.24` | Newest release on 2026-12-23. Taken from the publisher's Quay repository, because Docker Hub still served 1.31.7 with older Alpine packages |
 | mailpit (development only) | `axllent/mailpit:v1.35.1` | |
 | victorialogs | `victoriametrics/victoria-logs:v1.56.0` | Login-failure alerts (§4.1); one log source covers the signals that Keycloak's metrics cannot (per account, per address, role grants) |
 | vmalert | `victoriametrics/vmalert:v1.159.0` | Evaluates the alert rules |

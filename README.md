@@ -31,11 +31,11 @@ Security-relevant functions use off-the-shelf components; the project's own code
 | keycloak | Keycloak 26.8.4 | identity, MFA and passkeys, registration, mail verification | realm file, password list and a small event extension (`keycloak/`) |
 | keycloak-db | PostgreSQL 17.12 (alpine) | Keycloak storage | none |
 | valkey | Valkey 9.2.2 (alpine) | revocable session store | none |
-| ratelimit | nginx-unprivileged 1.31.7 | per-address rate limits, asked by the edge | configuration only (`ratelimit/`) |
+| ratelimit | nginx-unprivileged 1.31.11 | per-address rate limits, asked by the edge | configuration only (`ratelimit/`) |
 | victorialogs, vmalert, alertmanager | VictoriaLogs 1.56.0, vmalert 1.159.0, Alertmanager 0.35.1 | account events, alert rules, alert mail | rules and templates (`alerting/`) |
 | mailpit | Mailpit v1.35.1 | development SMTP sink and web UI (dev only) | none |
 | api | Python 3.13 slim, FastAPI | `GET /api/me`; identifies an account by the Keycloak `sub` from the proxy hop | `api/` |
-| web | nginx-unprivileged 1.31.7, Vite + React | static landing page and `/app` placeholder; no token in the browser | `web/` |
+| web | nginx-unprivileged 1.31.11, Vite + React | static landing page and `/app` placeholder; no token in the browser | `web/` |
 
 OpenFGA (authorization) and Dolt (versioned data) are part of the design and appear as TODO entries in
 `docker-compose.yml`. Compose consists of a base file plus one overlay each for dev, staging and prod; see
