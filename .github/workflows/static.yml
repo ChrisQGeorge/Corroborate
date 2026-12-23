@@ -32,6 +32,8 @@ jobs:
         with:
           fetch-depth: 0 # gitleaks scans history
           persist-credentials: false
+      - name: check the scan gates
+        run: make test-scan-gates
       - name: run every scanner
         run: make static
       - name: keep raw output

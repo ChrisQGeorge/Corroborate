@@ -17,6 +17,7 @@ web tests need Node.
 | Edge suite with a session cookie (runs the cookie-dependent tests) | `EDGE_SESSION_COOKIE=name=value tests/scripts/test.sh --edge` |
 | Smoke login against the development stack | `tests/scripts/seed-test-user.sh && tests/scripts/smoke-login.sh` |
 | Every gating live suite, one after another | `make test-live` |
+| The scan scripts fail closed | `make test-scan-gates` |
 | All scanners and lint gates | `make static` (`FAIL_ON=LOW\|MEDIUM\|HIGH\|CRITICAL`; output in `$STATIC_OUT`, default `/tmp/corroborate-static`) |
 | One scanner | `make scan-pip scan-npm scan-osv scan-images lint-docker sast-bandit sast-semgrep secrets`, or `tests/scripts/static/run-all.sh --only <tool>` |
 | Render all three environments without starting a stack | `make compose-config` |

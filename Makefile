@@ -16,7 +16,7 @@ LIVE := test-live-stack test-live-identity test-live-network test-live-keycloak 
 FAIL_ON ?= HIGH
 export FAIL_ON
 
-.PHONY: help test-api test-web test-unit test-config test-edge test-edge-stack test-live test-live-timing $(LIVE) static scan-pip scan-npm scan-osv scan-images \
+.PHONY: help test-api test-web test-unit test-config test-edge test-edge-stack test-live test-live-timing $(LIVE) static test-scan-gates scan-pip scan-npm scan-osv scan-images \
         lint-docker sast-bandit sast-semgrep secrets compose-config up-dev down-dev up-staging-local
 
 help: ## list every target
@@ -92,6 +92,9 @@ test-live-timing: ## login and reset response times; a measurement, not part of 
 	tests/live/accounts/run.sh timing
 
 ## ---- static analysis ---------------------------------------------------------------------------------------------
+test-scan-gates: ## the scan scripts report findings and fail on a broken run (needs docker and git)
+	python3 -I -m unittest discover -s $(STATIC) -p 'test_scan_gates.py'
+
 static: ## every scanner below, one summary table (exit 1 findings, 2 tool error)
 	$(STATIC)/run-all.sh
 

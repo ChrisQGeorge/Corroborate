@@ -161,6 +161,7 @@ class SiblingToolFailure(Base):
             "eslint": [dict(rc=2), dict(out="[]"), dict(rc=1, out='[{"filePath": "a", "messages": []}]')],
             "checkov": [dict(rc=2), dict(STUB_REPORT=empty_checkov), dict(STUB_REPORT="{")],
             "trivy-config": [dict(rc=1), dict(out=error), dict(out='{"SchemaVersion": 2}')],
+            "trivy-images": [dict(rc=1), dict(rc=125), dict(out=""), dict(out=error)],  # the build, then the scan
         }
         for tool, runs in cases.items():
             for case in runs:

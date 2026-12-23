@@ -40,6 +40,6 @@ Ruff/mypy pins sit at the top of their scripts until `lib.sh` absorbs them.
 | `checkov`, `trivy-config` | compose/Dockerfile misconfig: floating tags, root, ports, caps | 10 11 23 |
 | `pytest-guards` | `tests/api/test_ai_guards.py` in the api test image: route auth walk, CORS, TrustedHost, docs/debug, error leak, header trust, secret defaults | 04 06 09 12 21 |
 
-Exit contract per step (and for the runner, worst wins): 0 clean, 1 findings, 2 tool error. A scanner that fails or returns something other than its report is a tool error; `python3 -I -m unittest discover -s tests/scripts/static -p 'test_scan_gates.py'` checks this and that a planted token is found (needs git and docker). Examples: `run-all.sh --only caddy,keycloak`, `--only pytest-guards`.
+Exit contract per step (and for the runner, worst wins): 0 clean, 1 findings, 2 tool error. A scanner that fails or returns something other than its report is a tool error; `python3 -I -m unittest discover -s tests/scripts/static -p 'test_scan_gates.py'` checks this and that a planted token is found (`make test-scan-gates`, also a step of `static.yml`; needs git and docker). Examples: `run-all.sh --only caddy,keycloak`, `--only pytest-guards`.
 Known-gap `xfail`s in `tests/config/` carry a reason and an `expires` date; they turn into failures after expiry.
 Workflow YAML is checked with `docker run --rm -v "$PWD:/r:ro" -w /r rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667`.
