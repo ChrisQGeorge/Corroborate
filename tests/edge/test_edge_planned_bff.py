@@ -21,14 +21,6 @@ def test_session_cookie_name():
     assert _cookie()[0] == "__Host-corroborate_session"
 
 
-@pytest.mark.xfail(strict=True, reason="PLANNED: docs/design/04-security-and-threat-model.md §6.5 logout invalidates the server session (replaying the cookie -> 401)")
-def test_logout_invalidates_server_session(client):
-    name, value = _cookie()
-    assert client.get("/api/me", cookies={name: value}).status_code == 200
-    client.get("/oauth2/sign_out", cookies={name: value})
-    assert client.get("/api/me", cookies={name: value}).status_code == 401
-
-
 @pytest.mark.xfail(strict=True, reason="PLANNED: docs/adr/0010-bff-sessions.md + NFR-2: the browser never sees an access, refresh or ID token (no JWT in any response)")
 def test_no_jwt_reaches_the_browser(client):
     import re

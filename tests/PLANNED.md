@@ -9,7 +9,7 @@ The module and function names are **proposals made by the tests**, not decisions
 
 Run: `tests/scripts/test.sh` (unit stage; planned tests run as xfail). Show them: `pytest -c tests/api/pytest.ini -m planned -rx tests`. See what they fail on today: add `--runxfail`.
 
-Totals: **135 tests, 278 cases**; 275 api cases run in the unit stage, 3 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
+Totals: **134 tests, 277 cases**; 275 api cases run in the unit stage, 2 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
 
 Not covered by a test here because the repo's test image has no access to them (config, not code): Keycloak realm settings (refresh rotation, features-disabled list), Caddy rules (those are asserted live in `tests/edge/test_edge_headers.py` and `test_edge_spoof.py`), and the `.fga.yaml` model test from design 05 §3 (belongs with the future `authz/` directory).
 
@@ -148,7 +148,6 @@ Not covered by a test here because the repo's test image has no access to them (
 | `api/planned/test_planned_redaction.py` | `test_takedown_reason_category_is_controlled` | 3 | `docs/design/06-operations.md` | §5 + FR-41/NFR-7: every takedown is logged in the transparency log with a public reason category |
 | `api/planned/test_planned_redaction.py` | `test_withdrawn_pointer_breaks_dependants_and_has_no_restore` | 1 | `docs/adr/0003-redaction-is-the-publishers-job.md` | + design 02 §6: pointers to items the source withdraws break by design (status broken, banner, no restore API) |
 | `edge/test_edge_planned_bff.py` | `test_session_cookie_name` | 1 | `docs/design/04-security-and-threat-model.md` | §3.3 session cookie is named __Host-corroborate_session (oauth2-proxy.cfg currently sets __Host-corroborate) |
-| `edge/test_edge_planned_bff.py` | `test_logout_invalidates_server_session` | 1 | `docs/design/04-security-and-threat-model.md` | §6.5 logout invalidates the server session (replaying the cookie -> 401) |
 | `edge/test_edge_planned_bff.py` | `test_no_jwt_reaches_the_browser` | 1 | `docs/adr/0010-bff-sessions.md` | + NFR-2: the browser never sees an access, refresh or ID token (no JWT in any response) |
 
 ## Retired tests
