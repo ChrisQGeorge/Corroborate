@@ -187,8 +187,9 @@ services:
       - ./keycloak/realm-corroborate.json:/opt/keycloak/data/import/realm-corroborate.json:ro
     networks: [auth_net, db_net, logs_net]
     healthcheck:
-      # image has no curl: bash /dev/tcp against the management port (9000, health lives under the relative path)
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": \"UP\"' <&3"]
+      # image has no curl: bash /dev/tcp. The management port (9000) reports ready while the public port still answers
+      # 503 "Bootstrap in progress", so the realm itself is requested too.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": \"UP\"' <&3 && exec 4<>/dev/tcp/127.0.0.1/8080 && printf 'GET /auth/realms/corroborate HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&4 && head -n 1 <&4 | grep -q ' 200 '"]
       interval: 10s
       timeout: 5s
       retries: 30
