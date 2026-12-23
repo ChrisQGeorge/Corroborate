@@ -3,8 +3,13 @@
 `violations_access_table(app, table)` compares the two. The negative tests below it show that each kind of omission is
 reported, on throwaway apps.
 """
+import os
+import subprocess
+import sys
+
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
+from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.testclient import TestClient
 
@@ -203,3 +208,27 @@ def test_an_incomplete_declaration_is_refused(kwargs):
 
 def test_public_declaration():
     assert (PUBLIC.rule, AUTHENTICATED.rule) == ("public", "authenticated")
+
+
+# ---- what a route walk cannot see ----------------------------------------------------------------------------------
+def test_no_middleware_beyond_the_host_check():
+    """Middleware can answer a path that has no route, and so no declared rule."""
+    assert [m.cls.__name__ for m in app.user_middleware] == ["StrictHostExceptHealthz"]
+
+
+def test_no_route_takes_query_parameters():
+    """A query parameter can change whose data is returned without changing any status in the role table."""
+    paths = get_openapi(title="walk", version="0", routes=app.routes)["paths"]
+    found = [(path, p["name"]) for path, operations in paths.items() for operation in operations.values()
+             for p in operation.get("parameters", []) if p["in"] == "query"]
+    assert found == []
+
+
+@pytest.mark.parametrize("environment", ["staging", "prod"])
+def test_routes_do_not_depend_on_the_environment(environment):
+    script = ("from app.main import app; from fastapi.routing import iter_route_contexts; "
+              "print(sorted((c.path, sorted(c.methods or [])) for c in iter_route_contexts(app.routes)))")
+    env = {**os.environ, "ALLOWED_HOSTS": "app.example.org"}  # required outside dev
+    out = [subprocess.run([sys.executable, "-c", script], env={**env, "APP_ENV": e}, capture_output=True,
+                          text=True, check=True).stdout for e in ("dev", environment)]
+    assert out[0] == out[1]

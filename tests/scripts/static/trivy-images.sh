@@ -11,8 +11,9 @@ if [[ $scope != pinned ]]; then
   if [[ $build == 1 ]]; then
     docker build -q --target runtime -t corroborate-api:static-scan api >/dev/null
     docker build -q -t corroborate-web:static-scan web >/dev/null
+    docker build -q -t corroborate-keycloak:static-scan keycloak >/dev/null
   fi
-  imgs+=(corroborate-api:static-scan corroborate-web:static-scan)
+  imgs+=(corroborate-api:static-scan corroborate-web:static-scan corroborate-keycloak:static-scan)
 fi
 [[ $scope == built ]] || while IFS= read -r i; do imgs+=("$i"); done < <(compose_images)
 bash "$STATIC_DIR/check-ignores.sh" "$ROOT/.trivyignore" || exit 2

@@ -54,4 +54,5 @@ def test_reset_request_responses_identical(browser, accounts, mailpit, form):
         assert_same(one, known, other, unknown)
     wait_mail(mailpit, user["email"])
     time.sleep(3)
-    assert len(mailpit.messages()) == 1, "a mail was sent for the unknown identifier"
+    sent = [to["Address"] for m in mailpit.messages() if not m["From"]["Address"].startswith("alerts") for to in m["To"]]
+    assert sent == [user["email"]], "a mail was sent for the unknown identifier"
