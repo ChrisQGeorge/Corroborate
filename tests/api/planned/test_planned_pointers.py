@@ -68,8 +68,8 @@ def test_empty_extraction_falls_back_to_page_level():
     ({"sha256": "a", "url": "u1"}, {"status": 200, "sha256": "a", "url": "u2", "anchor_found": True}, "moved"),
     ({"sha256": "a", "url": "u"}, {"status": 200, "sha256": "b", "url": "u", "anchor_found": True}, "changed"),
     ({"sha256": "a", "url": "u"}, {"status": 200, "sha256": "b", "url": "u", "anchor_found": False}, "broken"),
-    ({"sha256": "a", "url": "u"}, {"status": 404, "sha256": None, "url": "u", "anchor_found": False}, "broken"),
-    ({"sha256": "a", "url": "u"}, {"status": 410, "sha256": None, "url": "u", "anchor_found": False}, "broken"),
+    ({"sha256": "a", "url": "u"}, {"status": 404, "consecutive_gone": 2, "sha256": None, "url": "u", "anchor_found": False}, "broken"),
+    ({"sha256": "a", "url": "u"}, {"status": 410, "consecutive_gone": 2, "sha256": None, "url": "u", "anchor_found": False}, "broken"),
     ({"sha256": "a", "url": "u"}, {"status": 200, "sha256": "a", "url": "u", "anchor_found": True}, "ok"),
 ])
 @mark(f"{D2} §6 Change detection (FR-8): moved / changed / broken classification")

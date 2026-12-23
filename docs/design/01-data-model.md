@@ -49,7 +49,7 @@ CREATE TABLE source (
   derived_from  CHAR(30) NULL REFERENCES source(id),   -- lineage for independence (e.g. a mirror)
   trust_state   ENUM('proposed','approved','rejected') NOT NULL,
   trust_reason  TEXT NULL,                       -- reviewer's written reason
-  adapter       VARCHAR(40) NOT NULL,            -- doj|edgar|gov (fetching); courtlistener|registry|wayback|url (link formats while unlisted)
+  adapter       VARCHAR(40) NOT NULL,            -- doj|edgar|courtlistener|gov (fetching); registry|wayback|url (link formats while unlisted)
   created_by    CHAR(40) NOT NULL, created_at DATETIME(6) NOT NULL,
   retired_at    DATETIME(6) NULL, retired_reason TEXT NULL
 );
@@ -232,7 +232,8 @@ Workflow state is not data, so it does not belong on data branches. These live i
 - `evidence_flag(id, item_id, flagger, reason_code, note, state[open|upheld|dismissed], resolved_by, at, resolved_at)`, user flags on approved items (03 §11)
 - `link_check(item_id, result[alive|dead|unknown], checked_at, consecutive_gone)`. No response headers or body.
 - `domain_block(domain, by, reason, at)`, maintained by moderators
-- `host_pause(host, reason, at, cleared_by)`, live content paused for a trusted host (02 §6). The trusted-source list itself is a file in the code repository, not a table.
+
+An item is "awaiting re-validation" when a cited passage differs between its `approved_version` and its latest `evidence_version`. The condition is derived, not a `review_state` value.
 
 ## 4. Read models (rebuilt on merge to `main`)
 - `rm_event_status(target_kind, target_id, status, contested BOOLEAN, n_support, n_independent, computed_at)`

@@ -79,18 +79,31 @@ Static Vite + React build, no server-side rendering. Next.js is rejected because
 Images pinned by tag (+digest in production); Trivy scan in CI and weekly; containers `read_only: true` where possible, `no-new-privileges`, `cap_drop: [ALL]`, non-root users; secrets via SOPS-encrypted files (production) or a gitignored `.env` (dev); Renovate for update PRs.
 
 ### 3.9 Contributed links and outbound requests (ADR-0014)
-**Trusted-source list.** Content is fetched only from listed hosts; the list starts with `.gov`, and other hosts are added one at a time [Accepted]. For every other URL nothing is read, parsed, excerpted or stored. Rules for the list [Proposed]:
+**Trusted-source list.** Content is fetched only from listed hosts; the list starts with `.gov` and CourtListener (`www.courtlistener.com`), and other hosts are added one at a time [Accepted]. For every other URL nothing is read, parsed, excerpted or stored. Rules for the list [Proposed]:
 - It is a file in the repository and changes only through a reviewed pull request.
-- `https` only. The parsed hostname is matched, not the URL string: for `.gov`, the final label is exactly `gov`; named hosts match exactly. A look-alike suffix (`x.gov.example.com`, `x.gov.uk`), userinfo, a trailing dot, an internationalised name and an IP address do not match.
+- `https` only. The parsed hostname is matched, not the URL string: for `.gov`, the final label is exactly `gov`; named hosts match exactly. A look-alike suffix (`x.gov.example.com`, `x.gov.uk`), userinfo, a trailing dot, an internationalised name and an IP address do not match. A host part that contains a backslash, a control character or percent-encoding is refused, so that two parsers cannot read two different hosts from it.
 - Every redirect hop must also be on the list and pass the public-address check below, so an open redirect on a listed site cannot leave the tier.
 - Listed means "may fetch", not "safe": extraction is sandboxed with size and time caps, and output is rendered as plain text, never HTML.
 
-**Liveness check** [Proposed]. It applies to URLs outside the list. A check is still the server contacting an address that a stranger chose, so it is guarded:
-- It runs in its own service with an outbound-only network and no route to internal services, and holds no store credentials beyond what returning a result needs.
+**Containment** [Proposed; not built]. Listed hosts are presumed safe, and the fetch worker is hardened like the other containers: non-root, read-only, capabilities dropped, no secrets, size and time limits.
+- A file is hashed before it is parsed (design 02 §6).
+- A content-type allowlist (HTML, text, PDF). No JavaScript execution and no unpacking of archives.
+- The application never relays a page, script or file from a source. Readers get extracted plain text and an outbound link.
+
+**Defacement** [Accepted]. A checksum mismatch and approval by a person are the only controls (design 02 §6).
+
+**Outbound access** [Accepted; not built]. One background worker fetches listed sources, pings other links and sends the archive request. It is the only application component with outbound network access; the api has none. There is no separate link-checking service. How the transparency signer and the public snapshot publisher deliver their output under this rule is not yet specified.
+
+**Address guard** [Proposed; not built]. It lives in one shared function that every outbound request must use:
 - http and https on ports 80 and 443 only.
 - The name is resolved and every non-public address is refused (IPv4, IPv6 and IPv4-mapped forms: loopback, private, link-local, shared, multicast, unspecified and reserved ranges). The connection is made to the exact address that was checked, so a second lookup cannot change it.
 - Each redirect is checked again in the same way, with at most 3.
-- HEAD, falling back to GET with the response body never read. Short timeouts. No cookies or credentials.
+- Short timeouts. No cookies or credentials.
+
+**Archive request** [Accepted; mechanics proposed]. On submission the application asks archive.org, a fixed host, to save a copy. The submitted URL is passed as data and never chooses the destination. Failure never blocks a submission.
+
+**Liveness check** [Proposed]. It applies to URLs outside the list. A check is still the server contacting an address that a stranger chose, so it goes through the address guard, and in addition:
+- HEAD, falling back to GET with the response body never read.
 - Rate limits per domain and per account.
 - The submitter sees only alive, dead or unknown: never status text, timing or headers.
 
@@ -105,11 +118,11 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 | TB1 | DoS | CDN shield, CrowdSec, rate limits, cacheable reads, degraded static mode |
 | TB2 | Elevation via a missed authz check | OpenFGA deny-by-default helper; endpoint test matrix (each role × each endpoint) |
 | TB3 | Tampering with `main` | Merges only via the CR workflow; transparency log; audit log; backups |
-| TB4 | SSRF via a contributed URL | Isolated link checker with no internal route; refuse non-public addresses and connect to the checked address; re-check each redirect; results reduced to alive, dead or unknown (§3.9) |
+| TB4 | SSRF via a contributed URL | One shared outbound function: refuse non-public addresses and connect to the checked address; re-check each redirect; results reduced to alive, dead or unknown; no outbound access for the api (§3.9) |
 | TB4 | Contributed URL used to scan or hammer a third party | Ports 80 and 443 only; per-domain and per-account rate limits; no status detail returned |
 | TB4 | Content read from an arbitrary address | Exact trusted-host matching, on every redirect hop (§3.9) |
-| TB4 | Trusted site defaced or altered | Passage hashes against the reviewer-approved pin; excerpt hidden and re-validation required; host pause (design 02 §6) |
-| TB4 | Malicious source content (PDF exploits, script in a page) | Extraction in a sandboxed worker container (no network after fetch, seccomp, size and time limits, read-only rootfs) |
+| TB4 | Trusted site defaced or altered | Checksum mismatch against the reviewer-approved pin; excerpt hidden and re-validation by a person required (design 02 §6) |
+| TB4 | Malicious source content (PDF exploits, script in a page) | Hardened fetch worker, hash before parse, content-type allowlist, plain-text output only, no source bytes relayed (§3.9) |
 | Insider | Rogue reviewer blesses junk | N-approval on hot scopes, audit, after-the-fact reversal by CR, role revocation |
 | Insider | Operator silently rewrites history | Transparency log; published takedown entries; two-person rule for rewrites |
 | Privacy | Doxxing contributors | Pseudonyms; no emails or IPs in data; IP log retention ≤7 days; Keycloak not exposed for enumeration (CVE-2026-23511 class: uniform login error messages) |
@@ -121,7 +134,7 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 - AC1 A fake "court filing" site is proposed as a source → catalog review checks domain ownership and publisher; `derived_from` lineage; after-the-fact rejection cascades (D11).
 - AC7 A linked page is changed after approval to show something else → detected for trusted sources by the passage hashes; not detected outside the list (ADR-0014), where readers flag it, reviewers reject it, dependants re-review.
 - AC8 A brigade flags accurate evidence → limits per account; flags only queue a review.
-- AC9 A government site is defaced → several of its items change together, or it starts to fail TLS or redirect elsewhere → live content for the host is paused and moderators are alerted. A page already altered at the first read is not caught by a hash; the reviewer's approval of the exact version is the control.
+- AC9 A government site is defaced → the checksum no longer matches, the excerpt is hidden and a reviewer re-validates. A page already altered at the first read is not caught by a hash; the reviewer's approval of the exact version is the control.
 - AC2 A brigade floods CRs to bury a timeline → per-account rate limits, new-account review throttling, lock.
 - AC3 Account farm → email verification, PoW CAPTCHA, IP reputation, reviewer eligibility thresholds (accounts are not reviewers by default).
 - AC4 A legal threat demanding removal of a true, sourced event → legal review path (OD-8), counsel, transparency report; never silent removal.
@@ -135,14 +148,14 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 4. Unknown Host header → rejected at the edge.
 5. Session: logout invalidates the server session (replaying the cookie → 401); refresh reuse revokes.
 6. ZAP baseline scan; Trivy (fail on critical/high with a fix available).
-7. A URL outside the trusted list causes no content read; look-alike hosts and redirects off the list are refused; the fetcher and link checker refuse non-public addresses; a changed cited passage is never re-pinned automatically.
+7. A URL outside the trusted list causes no content read; look-alike hosts and redirects off the list are refused; the shared outbound function refuses non-public addresses and no other code path makes outbound requests; a changed cited passage is never re-pinned automatically.
 8. A flag cannot be resolved by the account that raised it or by the item's author.
 
 ## Not production ready: planned hardening
 
 This document describes the target design. The following are planned and are not yet in place; some gates in §6 depend on them.
 
-- Application-layer controls: OpenFGA-backed authorisation, the guarded link checker and the trusted-source fetcher with change detection (§3.9), evidence flags and link rules, per-account and per-IP rate limits, and "log out everywhere", together with the OpenFGA and Dolt services they rely on (§3.3 to §3.6, §3.9). No code that fetches a contributed URL exists yet.
+- Application-layer controls: OpenFGA-backed authorisation, the fetching worker with its guarded outbound function, link checks and trusted-source fetching with change detection (§3.9), evidence flags and link rules, per-account and per-IP rate limits, and "log out everywhere", together with the OpenFGA and Dolt services they rely on (§3.3 to §3.6, §3.9). No code that fetches a contributed URL exists yet.
 - Edge protections: web application firewall, CrowdSec, rate limiting and a DDoS shield (§3.1).
 - Network restriction of the identity provider's administration interface (§3.2).
 - Automated base image and digest updates (§3.8).

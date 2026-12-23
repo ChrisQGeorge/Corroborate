@@ -33,7 +33,7 @@ Production never runs on a residential network (R5): that would expose the opera
 - Retention: daily ×14, weekly ×8, monthly ×12. A quarterly restore drill into staging with a written result.
 
 ## 4. Monitoring
-Health checks on every container; uptime probe on public reads; alerting on: auth error spikes, 5xx rate, OpenFGA latency, resolver queue depth, items awaiting re-validation, paused hosts, link-checker dead and unknown rates, open evidence flags, disk usage, certificate expiry, backup age >26 h. Logs: structured JSON, no request bodies, IPs truncated after 7 days (NFR-5).
+Health checks on every container; uptime probe on public reads; alerting on: auth error spikes, 5xx rate, OpenFGA latency, resolver queue depth, items awaiting re-validation, link check dead and unknown rates, open evidence flags, disk usage, certificate expiry, backup age >26 h. Logs: structured JSON, no request bodies, IPs truncated after 7 days (NFR-5).
 
 ## 5. Transparency log (NFR-7)
 After each merge to `main`: append `{seq, prev_entry_hash, dolt_commit, parent_commit, merged_at, cr_id, kind: merge|import|takedown, reason_category?}`, sign it (minisign key held offline-ish; or Sigstore/Rekor, OD-9), and publish to a public append-only mirror (e.g. a separate public git repo with one commit per entry, plus `/api/public/transparency/heads`). Anyone can monitor for a missing or reordered entry.

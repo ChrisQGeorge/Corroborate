@@ -1,9 +1,15 @@
 """ADR-0014 (trusted-source content only) + docs/design/02 §6-§7, 03 §11, 04 §3.9.
 
-Proposed seams: app.sources, app.content, app.changes, app.linkcheck, app.links, app.catalog, app.flags.
+Proposed seams: app.sources, app.content, app.changes, app.outbound, app.linkcheck,
+app.links,
+app.catalog, app.flags.
 No test makes a network request: resolvers and transports are passed in.
+Functions that take a transport run in the fetching worker; the api has no outbound access.
 """
+import ast
 import hashlib
+import importlib
+from pathlib import Path
 
 import pytest
 from planned_helpers import ID, mark, need
@@ -17,6 +23,7 @@ D4 = "docs/design/04-security-and-threat-model.md"
 PUBLIC = "93.184.216.34"
 DOJ = "https://www.justice.gov/epstein/files/DataSet%201/EFTA00000001.pdf"
 OTHER = "https://news.example.com/story"
+EDGAR = "https://www.sec.gov/Archives/edgar/data/320193/000095017024012345/doc.htm"
 WRITE = {**ID, "X-Requested-With": "corroborate", "Origin": "http://corroborate.test"}
 
 
@@ -48,7 +55,8 @@ class Recorder:
 
 # ---- trusted-source list --------------------------------------------------------------------------
 @mark(f"{D4} §3.9 Trusted-source list: https hosts whose final label is exactly gov")
-@pytest.mark.parametrize("url", [DOJ, "https://www.sec.gov/Archives/x.txt", "https://dos.ny.gov/x", "https://WWW.JUSTICE.GOV/epstein"])
+@pytest.mark.parametrize("url", [DOJ, "https://www.sec.gov/Archives/x.txt", "https://dos.ny.gov/x", "https://WWW.JUSTICE.GOV/epstein", EDGAR,
+                                  "https://www.justice.gov:443/x"])
 def test_gov_hosts_are_trusted(url):
     is_trusted = need("sources", "is_trusted")
     assert is_trusted(url) is True
@@ -60,19 +68,24 @@ def test_gov_hosts_are_trusted(url):
     "https://justice.gov@example.com/x", "https://user@www.justice.gov/x", "https://www.justice.gov./x",
     "https://www.justіce.gov/x", "https://xn--justce-7fg.gov/x", "https://93.184.216.34/x", "https://gov/x",
     "http://www.justice.gov/x", "https://example.com/x",
+    "https://example.com\\@www.justice.gov/x", "https://www.justice.gov\\.example.com/x", "https://example.com@www.justice.gov/x",
+    "https://www.justice%2Egov/x", "https://www.justice\u3002gov/x", "https://www.justice.\uff47\uff4f\uff56/x",
+    "https://www.justice.gov\t.example.com/x", "https://[::ffff:93.184.216.34]/x", "https://1572395042/x",
+    "//www.justice.gov/x", "https://.gov/x", "https://example.com#@www.justice.gov",
 ])
 def test_untrusted_and_lookalike_hosts_do_not_match(url):
     is_trusted = need("sources", "is_trusted")
     assert is_trusted(url) is False
 
 
-@mark(f"{ADR}: a host outside .gov is trusted only when the list names it exactly (CourtListener is not listed by default)")
-def test_named_hosts_are_exact_and_none_by_default():
+@mark(f"{ADR}: CourtListener is listed; a host outside .gov is trusted only when the list names it exactly")
+def test_named_hosts_are_exact():
     is_trusted = need("sources", "is_trusted")
-    url = "https://www.courtlistener.com/docket/1/"
-    assert is_trusted(url) is False
-    assert is_trusted(url, named_hosts={"www.courtlistener.com"}) is True
-    assert is_trusted("https://api.www.courtlistener.com/x", named_hosts={"www.courtlistener.com"}) is False
+    assert is_trusted("https://www.courtlistener.com/docket/1/") is True
+    assert is_trusted("https://api.www.courtlistener.com/x") is False
+    assert is_trusted("https://www.courtlistener.com.example.com/x") is False
+    assert is_trusted("https://docs.example.org/x") is False
+    assert is_trusted("https://docs.example.org/x", named_hosts={"docs.example.org"}) is True
 
 
 @mark(f"{ADR}: content of a URL outside the trusted list is never requested")
@@ -117,6 +130,39 @@ def test_oversized_source_is_refused():
         extract_text(b"x" * (max_bytes + 1), "text/plain")
 
 
+@mark(f"{D4} §3.9 Trusted-source list: look-alike, plain-http and userinfo redirect targets are refused")
+@pytest.mark.parametrize("target", [
+    "https://www.justice.gov.example.com/x", "http://www.justice.gov/x", "https://www.justice.gov@example.com/x",
+    "//news.example.com/x",
+])
+def test_redirect_bypass_targets_are_refused(target):
+    fetch_content = need("content", "fetch_content")
+    t = Recorder({DOJ: (302, {"location": target})})
+    with pytest.raises(PermissionError):
+        fetch_content(DOJ, transport=t, resolver=public)
+    assert [c[1] for c in t.calls] == [DOJ]
+
+
+@mark(f"{D4} §3.9 Trusted-source list: a later hop that leaves the list or resolves privately is refused")
+@pytest.mark.parametrize("last,private_host", [(OTHER, None), (DOJ, "www.justice.gov")])
+def test_second_redirect_hop_is_checked(last, private_host):
+    fetch_content = need("content", "fetch_content")
+    first = "https://a.example.gov/x"
+    t = Recorder({first: (302, {"location": EDGAR}), EDGAR: (302, {"location": last})})
+    with pytest.raises(PermissionError):
+        fetch_content(first, transport=t, resolver=lambda h: ["10.0.0.5"] if h == private_host else [PUBLIC])
+    assert [c[1] for c in t.calls] == [first, EDGAR]
+
+
+@mark(f"{D4} §3.9 Trusted-source list: redirects that stay on the list are followed, relative ones included")
+@pytest.mark.parametrize("location,target", [("/x.pdf", "https://www.justice.gov/x.pdf"), (EDGAR, EDGAR)])
+def test_redirect_within_the_list_is_followed(location, target):
+    fetch_content = need("content", "fetch_content")
+    t = Recorder({DOJ: (302, {"location": location})})
+    fetch_content(DOJ, transport=t, resolver=public)
+    assert [c[1] for c in t.calls] == [DOJ, target]
+
+
 # ---- change detection ------------------------------------------------------------------------------
 PASSAGES = ["The first passage about an unrelated matter.", "The cited passage naming a date."]
 
@@ -145,6 +191,7 @@ def test_page_pin_ignores_markup_and_whitespace_noise():
     (["A rewritten first passage.", PASSAGES[1]], "approved", True),
     ([PASSAGES[0], "The cited passage naming another date."], "awaiting_revalidation", False),
     ([PASSAGES[0]], "awaiting_revalidation", False),
+    (["An inserted passage.", *PASSAGES], "approved", True),
 ])
 def test_change_to_cited_passage_requires_revalidation(new_passages, state, excerpt_visible):
     make_pin, recheck = need("changes", "make_pin", "recheck")
@@ -162,33 +209,12 @@ def test_changed_cited_passage_is_not_repinned():
 
 
 @mark(f"{D2} §6: a failed fetch is not a change; the status is kept and no excerpt is shown")
-@pytest.mark.parametrize("failure", [403, 429, 500, 503, "timeout", "tls"])
+@pytest.mark.parametrize("failure", [403, 404, 429, 500, 503, "timeout", "tls", "dns"])
 def test_fetch_failure_keeps_status_without_excerpt(failure):
     recheck_failed = need("changes", "recheck_failed")
     result = recheck_failed(state="approved", failure=failure)
     assert (result.state, result.excerpt_visible) == ("approved", False)
-
-
-@mark(f"{D2} §6 Host pause: several changes on one host in a short window pause its live content and alert moderators")
-def test_burst_of_changes_pauses_host():
-    HostMonitor = need("changes", "HostMonitor")
-    alerts, now = [], [0.0]
-    m = HostMonitor(threshold=3, window_seconds=3600, clock=lambda: now[0], alert=alerts.append)
-    for item in ("a", "b"):
-        m.record_change("www.justice.gov", item)
-    assert m.paused("www.justice.gov") is False and alerts == []
-    m.record_change("www.justice.gov", "c")
-    assert m.paused("www.justice.gov") is True and len(alerts) == 1
-    assert m.paused("www.sec.gov") is False
-
-
-@mark(f"{D2} §6 Host pause: a TLS failure or a redirect to another host pauses the host")
-@pytest.mark.parametrize("signal", ["tls_failure", "offsite_redirect"])
-def test_host_signals_pause_live_content(signal):
-    HostMonitor = need("changes", "HostMonitor")
-    m = HostMonitor(threshold=3, window_seconds=3600, clock=lambda: 0.0, alert=lambda *_: None)
-    m.record_signal("www.justice.gov", signal)
-    assert m.paused("www.justice.gov") is True
+    assert result.new_approved_pin is None
 
 
 @mark(f"{D3} §7: approval pins the exact version the reviewer confirmed")
@@ -200,21 +226,81 @@ def test_approval_requires_the_confirmed_version():
     assert approve(item, reviewer="acct_r", confirmed_version="evv_2")["approved_version"] == "evv_2"
 
 
-# ---- liveness check: address guard ----------------------------------------------------------------
-@mark(f"{D4} §3.9 Liveness check: non-public IPv4, IPv6 and mapped addresses are refused")
+@mark(f"{D2} §5: a change to the cited passage drops the cached excerpt at once, before the TTL ends")
+def test_stale_excerpt_is_hidden_at_once():
+    make_pin, recheck = need("changes", "make_pin", "recheck")
+    ExcerptCache = need("content", "ExcerptCache")
+    cache = ExcerptCache(ttl_seconds=86400, clock=lambda: 0.0)
+    approved = make_pin(kind="page", passages=PASSAGES, extractor="x@1")
+    fetched = make_pin(kind="page", passages=[PASSAGES[0], "Another date."], extractor="x@1")
+    for pointer, cited in (("ptr_same", 0), ("ptr_changed", 1)):
+        cache.put(pointer, PASSAGES[cited])
+        cache.apply(pointer, recheck(approved, cited=cited, fetched=fetched))
+    assert cache.get("ptr_changed") is None
+    assert cache.get("ptr_same") == PASSAGES[0]
+
+
+@mark(f"{D2} §6: a failed fetch drops the cached excerpt without changing the item's status")
+def test_failed_fetch_hides_the_cached_excerpt():
+    recheck_failed = need("changes", "recheck_failed")
+    ExcerptCache = need("content", "ExcerptCache")
+    cache = ExcerptCache(ttl_seconds=86400, clock=lambda: 0.0)
+    cache.put("ptr_1", PASSAGES[1])
+    cache.apply("ptr_1", recheck_failed(state="approved", failure=503))
+    assert cache.get("ptr_1") is None
+
+
+@mark(f"{D3} §7: a changed item is re-approved only by another reviewer confirming the new pinned version")
+def test_reapproval_requires_the_new_pin():
+    approve = need("catalog", "approve_item")
+    item = {"id": "evi_1", "review_state": "approved", "awaiting_revalidation": True, "created_by": "acct_author",
+            "url": DOJ, "approved_version": "evv_1", "current_version": "evv_2"}
+    with pytest.raises(ValueError):
+        approve(item, reviewer="acct_r", confirmed_version="evv_1")
+    with pytest.raises(PermissionError):
+        approve(item, reviewer="acct_author", confirmed_version="evv_2")
+    out = approve(item, reviewer="acct_r", confirmed_version="evv_2")
+    assert (out["approved_version"], out["awaiting_revalidation"]) == ("evv_2", False)
+
+
+# ---- proposals on trusted hosts --------------------------------------------------------------------
+@mark(f"{D2} §7: a proposal on a trusted host (EDGAR, other .gov) is fetched and pinned, with no copy kept")
+@pytest.mark.parametrize("url", [EDGAR, "https://dos.ny.gov/record.pdf"])
+def test_trusted_proposal_records_hash(url):
+    propose = need("catalog", "propose_item")
+    t = Recorder(default=(200, {"content-type": "application/pdf"}))
+    item = propose(url, description="d", tags=[], transport=t, resolver=public)
+    assert item["review_state"] == "proposed"
+    assert item["content_sha256"] == hashlib.sha256(b"body").hexdigest()
+    assert "stored_bytes" not in item and "blob" not in item
+    assert {c[1] for c in t.calls} == {url}  # the archive request is a separate job
+
+
+@mark(f"{D2} §6-§7: a failed fetch leaves a trusted-host proposal unpinned, with no copy kept")
+def test_trusted_proposal_with_failed_fetch_is_not_pinned():
+    propose = need("catalog", "propose_item")
+    t = Recorder(default=(503, {}))
+    item = propose(EDGAR, description="d", tags=[], transport=t, resolver=public)
+    assert item["review_state"] == "proposed"
+    assert item["content_sha256"] is None
+    assert "stored_bytes" not in item and "blob" not in item
+
+
+# ---- shared outbound request: address guard ----------------------------------------------------------------
+@mark(f"{D4} §3.9 Address guard: non-public IPv4, IPv6 and mapped addresses are refused")
 @pytest.mark.parametrize("address", [
     "127.0.0.1", "10.0.0.5", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
     "240.0.0.1", "::1", "::", "fe80::1", "fc00::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
 ])
 def test_non_public_addresses_refused(address):
-    check_destination = need("linkcheck", "check_destination")
+    check_destination = need("outbound", "check_destination")
     with pytest.raises(PermissionError):
         check_destination("http://name.example/x", resolver=lambda h: [address])
 
 
 @mark(f"{D4} §3.9: one non-public answer among several refuses the name")
 def test_mixed_answers_refused():
-    check_destination = need("linkcheck", "check_destination")
+    check_destination = need("outbound", "check_destination")
     with pytest.raises(PermissionError):
         check_destination("http://name.example/x", resolver=lambda h: [PUBLIC, "10.1.2.3"])
 
@@ -222,7 +308,7 @@ def test_mixed_answers_refused():
 @mark(f"{D4} §3.9: only http and https on ports 80 and 443")
 @pytest.mark.parametrize("url", ["http://name.example:8080/", "https://name.example:22/", "gopher://name.example/"])
 def test_other_ports_and_schemes_refused(url):
-    check_destination = need("linkcheck", "check_destination")
+    check_destination = need("outbound", "check_destination")
     with pytest.raises(PermissionError):
         check_destination(url, resolver=public)
 
@@ -324,6 +410,33 @@ def test_dead_link_only_warns():
     assert out["warnings"] == ["dead_link"]
 
 
+# ---- one outbound path -----------------------------------------------------------------------------
+NETWORK_MODULES = ("socket", "http.client", "urllib.request", "urllib3", "httpx", "requests", "aiohttp", "ftplib", "smtplib")
+
+
+def _imported_names(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            yield from (f"{node.module}.{a.name}" for a in node.names)
+
+
+@mark(f"{D4} §3.9 Outbound access: no code path outside the shared function makes outbound requests")
+def test_only_the_shared_function_makes_outbound_requests():
+    # A client for an internal service that needs one of these modules is added here by a reviewed edit.
+    allowed = {"outbound.py"}
+    outbound = importlib.import_module("app.outbound")
+    root = Path(outbound.__file__).parent
+    offenders = sorted(
+        f"{path.relative_to(root)}: {name}"
+        for path in root.rglob("*.py") if str(path.relative_to(root)) not in allowed
+        for name in _imported_names(ast.parse(path.read_text()))
+        if any(name == m or name.startswith(m + ".") for m in NETWORK_MODULES)
+    )
+    assert offenders == []
+
+
 # ---- link rules -----------------------------------------------------------------------------------
 @mark(f"{D2} §6 Link rules: rel attributes and a visible domain")
 def test_rendered_link_attributes():
@@ -357,15 +470,103 @@ def test_save_to_wayback_is_a_link_only():
     assert save_link(OTHER) == f"https://web.archive.org/save/{OTHER}"
 
 
-@mark(f"{D2} §7: proposing an unlisted URL reads nothing and requests no archive copy")
-def test_proposal_of_unlisted_url_makes_no_content_or_archive_request():
+@mark(f"{D2} §7: proposing an unlisted URL reads nothing from it")
+def test_proposal_of_unlisted_url_reads_no_content():
     propose = need("catalog", "propose_item")
     t = Recorder()
     item = propose(OTHER, description="d", tags=[], transport=t, resolver=public)
     assert item["review_state"] == "proposed"
     assert item["content_sha256"] is None and item["capture_ref"] is None
     assert t.body_reads == 0
-    assert all(c[1] == OTHER for c in t.calls)  # at most the liveness check; nothing to archive.org
+    assert all(c[1] == OTHER for c in t.calls)  # at most the liveness check; the archive request is a separate job
+
+
+# ---- archive copy on submit -----------------------------------------------------------------------
+@mark(f"{D2} §7: submission queues the archive request and does not wait for it")
+@pytest.mark.parametrize("url", [OTHER, EDGAR])
+def test_submission_queues_archive_copy(url):
+    propose = need("catalog", "propose_item")
+    t, jobs = Recorder(), []
+    item = propose(url, description="d", tags=[], transport=t, resolver=public, enqueue=jobs.append)
+    assert [(j["kind"], j["url"]) for j in jobs if j["kind"] == "archive_copy"] == [("archive_copy", url)]
+    assert not [c for c in t.calls if "web.archive.org" in c[1]]
+    assert item["review_state"] == "proposed"
+
+
+@mark(f"{D2} §7: a queue that is down never blocks a submission")
+def test_archive_queue_failure_does_not_block_submission():
+    propose = need("catalog", "propose_item")
+
+    def broken(_job):
+        raise ConnectionError("queue down")
+
+    item = propose(OTHER, description="d", tags=[], transport=Recorder(), resolver=public, enqueue=broken)
+    assert item["review_state"] == "proposed"
+
+
+@mark(f"{D4} §3.9 Archive request: only the fixed archive host is contacted and only the archive URL is kept")
+def test_archive_request_goes_to_the_fixed_host():
+    request_copy = need("catalog", "request_archive_copy")
+    path = f"/web/20261222000000/{OTHER}"
+    t = Recorder(default=(302, {"location": path}))
+    assert request_copy(OTHER, transport=t, resolver=public) == f"https://web.archive.org{path}"
+    assert [c[1] for c in t.calls] == [f"https://web.archive.org/save/{OTHER}"]
+    assert t.body_reads == 0
+
+
+@mark(f"{D2} §7: a refused or failed archive request records nothing and raises nothing")
+@pytest.mark.parametrize("failure", [403, 429, 500, TimeoutError, ConnectionError])
+def test_failed_archive_request_is_ignored(failure):
+    request_copy = need("catalog", "request_archive_copy")
+
+    def transport(method, url, *, address, headers):
+        if isinstance(failure, int):
+            return Recorder(default=(failure, {}))(method, url, address=address, headers=headers)
+        raise failure()
+
+    assert request_copy(OTHER, transport=transport, resolver=public) is None
+
+
+# ---- containment -----------------------------------------------------------------------------------
+@mark(f"{D4} §3.9 Containment: the fetch worker is hardened like the other containers")
+def test_fetch_worker_is_hardened():
+    box = need("content", "SANDBOX")
+    assert box["user"] not in ("root", "0", 0) and box["read_only_root"] is True
+    assert box["cap_drop"] == ["ALL"] and box["secrets"] == []
+    assert box["timeout_seconds"] > 0 and box["max_bytes"] > 0
+
+
+@mark(f"{D2} §6: a file is hashed before it is parsed; a mismatch is never parsed for readers")
+@pytest.mark.parametrize("data,parsed", [(b"%PDF-1.4 approved", True), (b"%PDF-1.4 altered", False)])
+def test_file_is_hashed_before_parsing(data, parsed):
+    open_file = need("content", "open_file")
+    seen = []
+    open_file(data, approved_sha256=hashlib.sha256(b"%PDF-1.4 approved").hexdigest(), parser=seen.append)
+    assert seen == ([data] if parsed else [])
+
+
+@mark(f"{D4} §3.9 Containment: only HTML, text and PDF are extracted; archives are never unpacked")
+@pytest.mark.parametrize("data,content_type", [
+    (b"PK\x03\x04", "application/zip"), (b"\x1f\x8b\x08", "application/gzip"), (b"MZ\x90", "application/octet-stream"),
+    (b"\x89PNG", "image/png"), (b"alert(1)", "application/javascript"), (b"PK\x03\x04", "application/pdf"),
+])
+def test_other_content_types_are_refused(data, content_type):
+    extract_text = need("content", "extract_text")
+    with pytest.raises(ValueError):
+        extract_text(data, content_type)
+
+
+@mark(f"{D4} §3.9 Containment: readers get plain text and an outbound link, never relayed source material")
+def test_reader_view_relays_nothing():
+    reader_view = need("content", "reader_view")
+    page = (b'<html><script src="/x.js"></script><img src="/x.png"><iframe src="/f"></iframe>'
+            b'<a href="/payload.exe">get</a><p>Visible words</p></html>')
+    view = reader_view(DOJ, page, "text/html")
+    assert set(view) == {"text", "link"} and view["link"]["href"] == DOJ
+    assert "Visible words" in view["text"]
+    assert not any(s in view["text"] for s in ("<", "x.js", "x.png", "payload.exe"))
+
+
 
 
 # ---- flags ----------------------------------------------------------------------------------------
