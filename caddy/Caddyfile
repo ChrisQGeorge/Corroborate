@@ -97,7 +97,7 @@
 	# login theme needs; overriding it would break the login page).
 	@app not path /auth /auth/*
 	header @app {
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		>X-Content-Type-Options "nosniff"
 		>Referrer-Policy "strict-origin-when-cross-origin"
 		>X-Frame-Options "DENY"
@@ -144,6 +144,7 @@
 		route {
 			import rate_limit api
 			request_header -Authorization # the api authenticates via oauth2-proxy headers only; no bearer path
+			header >Cache-Control "no-store"
 			# State-changing methods need BOTH the custom header and the exact Origin.
 			@no_xrw {
 				method POST PUT PATCH DELETE

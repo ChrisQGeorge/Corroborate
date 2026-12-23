@@ -358,3 +358,9 @@ def test_every_public_dynamic_route_is_rate_limited_first(handlers, upstream, ch
 def test_no_log_credentials_or_header_capture(caddy):
     s = json.dumps(caddy)
     assert "log_credentials" not in s and "include_headers" not in s
+
+
+def test_no_plugin_content_and_no_stored_api_responses(handlers):
+    sets = header_sets(handlers)
+    assert all("object-src 'none'" in csp for csp, _ in sets["content-security-policy"])
+    assert "no-store" in {v for v, _ in sets.get("cache-control", [])}

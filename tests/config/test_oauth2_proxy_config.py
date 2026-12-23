@@ -168,3 +168,7 @@ def test_account_id_claim_is_not_overridden(cfg, compose_env):
     assert not present, f"the user claim must stay `sub`: {present}"
     env = [k for k in compose_env if re.match(r"OAUTH2_PROXY_(USER_ID_CLAIM|OIDC_USER_CLAIM|USER_CLAIM|ALPHA_CONFIG|.*USER.*CLAIM)", k)]
     assert not env, f"compose env overrides the user claim: {env}"
+
+
+def test_id_token_nonce_is_checked(cfg):
+    assert cfg.get("insecure_oidc_skip_nonce") is False
