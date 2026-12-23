@@ -10,17 +10,45 @@ web tests need Node.
 | API unit tests | `make test-api` (= `tests/scripts/test.sh`) |
 | Web typecheck, tests and build | `make test-web` |
 | Both | `make test-unit` |
+| Config invariants | `make test-config` |
 | Planned-feature (xfail) tests | `pytest -c tests/api/pytest.ini -m planned -rx tests/api tests/edge` (add `--runxfail` to see why they fail) |
-| Edge suite | `make up-dev`, `tests/scripts/export-ca.sh`, `make test-edge` |
+| Smoke login and edge suite on a throwaway instance | `make test-edge-stack` |
+| Edge suite against the development stack | `make up-dev`, `tests/scripts/export-ca.sh`, `make test-edge` |
 | Edge suite with a session cookie (runs the cookie-dependent tests) | `EDGE_SESSION_COOKIE=name=value tests/scripts/test.sh --edge` |
-| Smoke login | `tests/scripts/seed-test-user.sh && tests/scripts/smoke-login.sh` |
-| Account behaviour, live | `tests/live/accounts/run.sh core\|recovery\|passkey\|timing` ([details](../tests/live/accounts/README.md)) |
-| Any other live file, on a new instance | `tests/stack/run-live.sh tests/stack/<file>` ([details](../tests/stack/README.md)) |
-| Encrypted backup and restore, live | `tests/backup/test-backup-restore.sh` |
-| Keycloak upgrade rehearsal | `tests/stack/upgrade-keycloak.sh` (needs full git history) |
+| Smoke login against the development stack | `tests/scripts/seed-test-user.sh && tests/scripts/smoke-login.sh` |
+| Every gating live suite, one after another | `make test-live` |
 | All scanners and lint gates | `make static` (`FAIL_ON=LOW\|MEDIUM\|HIGH\|CRITICAL`; output in `$STATIC_OUT`, default `/tmp/corroborate-static`) |
 | One scanner | `make scan-pip scan-npm scan-osv scan-images lint-docker sast-bandit sast-semgrep secrets`, or `tests/scripts/static/run-all.sh --only <tool>` |
 | Render all three environments without starting a stack | `make compose-config` |
+
+## Live suites
+
+Each target builds its own throwaway instance (project name, ports, volumes and secrets of its own), runs, and removes
+it. The development stack and its `.env` are not used. Host requirements are in
+[`tests/stack/README.md`](../tests/stack/README.md); the backup test also needs `gpg`. The times are single local runs
+on a 44-core host with warm image caches, instance included; a hosted runner is slower.
+
+| Target | Covers | Time |
+|---|---|---|
+| `make test-live-stack` | the instance helper | 1 min |
+| `make test-live-identity` | account ids come from the Keycloak `sub` | 2 min |
+| `make test-live-network` | network isolation between services | 3 min |
+| `make test-live-keycloak` | Keycloak version and enabled features | 1 min |
+| `make test-live-permissions` | role x route table through the edge | 3 min |
+| `make test-live-admin` | administration not public; `master` hardening | 6 min |
+| `make test-live-limits` | rate, size and time limits with the shipped values | 2.5 min |
+| `make test-live-alerts` | login-failure and privileged-access alerts (tests run in order) | 8 min |
+| `make test-live-rotate` | secret rotation | 6 min |
+| `make test-backup` | encrypted backup and restore, two instances | 3.5 min |
+| `make test-live-upgrade` | Keycloak upgrade rehearsal on a copied volume (needs full git history) | 4 min |
+| `make test-live-accounts-core` | identical responses, lockout, cookies, sessions, one-time codes, passkey in a browser | 5 min |
+| `make test-live-accounts-recovery` | reset, password and email change, Remember Me, sign out everywhere, realm settings | 8 min |
+| `make test-live-accounts-passkey` | moderator and admin passkey rules | 7 min |
+| `make test-live-timing` | login and reset response times; a measurement, outside `test-live` and CI ([method](../tests/live/accounts/README.md)) | 3 min |
+
+One after another the gating targets take about an hour. Separate targets can run side by side on separate instances,
+but creating and removing instances changes the host's networks, which can interrupt the browser test. To run one
+file against an instance that is already up: `STACK_ENV=<env file> tests/stack/run-live.sh tests/stack/<file>`.
 
 ## Suites
 
@@ -35,25 +63,8 @@ web tests need Node.
   against the exported CA. It checks unauthenticated and spoofed-header refusals, CSRF refusals, the SPA, login,
   `/api/me`, cookie attributes, logout from both sessions, and self-registration with email verification
   (`SMOKE_REGISTER=0` skips the last). Each registration run leaves a `smoke<hex>` user in Keycloak.
-- **Live suites** (`tests/stack/`, `tests/live/`, `tests/backup/`) build throwaway instances with their own project
-  name, ports, volumes and secrets, and remove them afterwards. Host requirements are in
-  [`tests/stack/README.md`](../tests/stack/README.md). Run each file or group on its own instance unless noted below.
-
-  | Area | File in `tests/stack/` | Extra compose override (`stack.sh --file`) |
-  |---|---|---|
-  | Administration not public | `test_edge_admin_live.py` (hardens `master`) | none |
-  | Rate and size limits | `test_edge_limits_live.py` | none (needs the shipped limits) |
-  | Network isolation | `test_network_isolation_live.py` | none |
-  | Account ids | `test_identity_live.py` | none |
-  | Keycloak version and features | `test_keycloak_version_live.py` | none |
-  | Permissions | `test_permissions_live.py` | `relaxed-limits.yml` |
-  | Passkey rules | `test_mfa_live.py` | `relaxed-limits.yml`, `short-refresh.yml` |
-  | Realm settings, recovery, sessions | `test_realm_*_live.py` | `relaxed-limits.yml`, `short-refresh.yml` |
-  | Alerts (order matters) | `test_alerts_live.py` | `relaxed-limits.yml` |
-  | Secret rotation | `test_rotate_secrets_live.py` | none |
-
-  With an override: `tests/stack/stack.sh run --file tests/stack/relaxed-limits.yml -- tests/stack/run-live.sh tests/stack/<file>`.
-
+- **Live suites** (`tests/stack/`, `tests/live/`, `tests/backup/`): the targets above. A new live file in
+  `tests/stack/` is added to a `make` target and to the job matrix in `ci.yml`, or neither runs it.
 - **Web tests** (`tests/web/`) use Vitest and Testing Library.
 - **Static analysis** is described in [`tests/scripts/static/README.md`](../tests/scripts/static/README.md).
 
@@ -61,7 +72,7 @@ web tests need Node.
 
 A new API route declares who may call it (`@declare(...)`, `api/app/access.py`) and gets a row in
 `tests/api/access_matrix.py` naming every role. The unit run fails otherwise. The live counterpart is
-`tests/stack/stack.sh run --file tests/stack/relaxed-limits.yml -- tests/stack/run-live.sh tests/stack/test_permissions_live.py`.
+`make test-live-permissions`.
 
 ## Planned-feature tests
 
@@ -74,10 +85,10 @@ list, not coverage, and are not counted in a pass rate. The index is [`tests/PLA
 
 | Workflow | Runs | Content |
 |---|---|---|
-| `ci.yml` | pull requests; pushes to the integration branches | API tests, web checks, compose rendering |
-| `lint.yml` | pull requests and pushes to `main` and `ai-assisted`, excluding documentation-only changes | lint gates |
-| `static.yml` | pushes, weekly, manual | full scanner sweep |
-| `edge.yml` | pushes to `staging` and `main`, manual | dev stack in the runner, edge suite |
+| `ci.yml` | pull requests; pushes to `dev`, `staging`, `main` | API tests, web checks, compose rendering, config invariants, one job per gating live target |
+| `edge.yml` | pull requests; pushes to `staging` and `main`; manual | smoke login and edge suite on a throwaway instance |
+| `lint.yml` | pull requests to `main` and `dev`, pushes to `main` and `ai-assisted`, excluding documentation-only changes | lint gates |
+| `static.yml` | pushes to `dev`, `staging`, `main`; weekly; manual | full scanner sweep |
 
 Branch filters are defined in each file under `.github/workflows/`. No workflow deploys anywhere, and no repository
 secrets are needed.
