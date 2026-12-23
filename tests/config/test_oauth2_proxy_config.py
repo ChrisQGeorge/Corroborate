@@ -154,3 +154,14 @@ def test_air_16_log_options_do_not_capture_credentials(cfg):
     for k in ("request_logging", "auth_logging"):  # these log request lines incl. query strings (tokens/codes)
         assert cfg.get(k) in (None, False), f"{k} enabled"
     assert cfg.get("silence_ping_logging") is True
+
+
+# The api takes X-Auth-Request-User as the account id. oauth2-proxy fills it from the `sub` claim unless overridden.
+USER_CLAIM_KEYS = ("user_id_claim", "oidc_user_claim", "user_claim")
+
+
+def test_account_id_claim_is_not_overridden(cfg, compose_env):
+    present = [k for k in USER_CLAIM_KEYS if k in cfg]
+    assert not present, f"the user claim must stay `sub`: {present}"
+    env = [k for k in compose_env if re.match(r"OAUTH2_PROXY_(USER_ID_CLAIM|OIDC_USER_CLAIM|USER_CLAIM|ALPHA_CONFIG|.*USER.*CLAIM)", k)]
+    assert not env, f"compose env overrides the user claim: {env}"

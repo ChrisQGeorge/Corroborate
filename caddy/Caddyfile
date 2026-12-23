@@ -156,13 +156,13 @@
 			respond @no_xrw "csrf: X-Requested-With required" 403
 			respond @bad_origin "csrf: bad Origin" 403
 
-			# 401 (never a redirect) for unauthenticated; on success copy ONLY these two headers to the api.
+			# 401 (never a redirect) for unauthenticated; on success copy ONLY the identity headers to the api.
 			forward_auth oauth2-proxy:4180 {
 				uri /oauth2/auth
 				header_up X-Forwarded-Proto https
-				# Keycloak username is immutable here (editUsernameAllowed=false); it is delivered to the api as X-Auth-Request-User
-				# (oauth2-proxy would otherwise send the sub UUID there). Only these two headers reach the api.
-				copy_headers X-Auth-Request-Preferred-Username>X-Auth-Request-User X-Auth-Request-Email
+				# X-Auth-Request-User is the Keycloak `sub` and is the identity; username and email are for display.
+				# Copied under their own names, never renamed. Only these three headers reach the api.
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Preferred-Username
 			}
 			reverse_proxy api:8000 {
 				header_up X-Forwarded-Proto https

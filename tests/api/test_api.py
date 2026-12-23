@@ -3,7 +3,8 @@ from starlette.testclient import TestClient
 
 from app.main import app
 
-H = {"X-Auth-Request-User": "alice", "X-Auth-Request-Email": "alice@example.com"}
+SUB = "11111111-1111-4111-8111-111111111111"
+H = {"X-Auth-Request-User": SUB, "X-Auth-Request-Preferred-Username": "alice", "X-Auth-Request-Email": "alice@example.com"}
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def test_me_blank_user_401(client):
 def test_me_with_headers(client):
     r = client.get("/api/me", headers=H)
     assert r.status_code == 200
-    assert r.json() == {"user": "alice", "email": "alice@example.com"}
+    assert r.json() == {"id": SUB, "user": "alice", "email": "alice@example.com"}
 
 
 def test_bad_host_rejected():

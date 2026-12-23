@@ -41,7 +41,7 @@ def test_logout_everywhere_route_requires_identity():
     from starlette.testclient import TestClient
     c = TestClient(app, base_url="http://corroborate.test")
     assert c.post("/api/me/logout-everywhere").status_code == 401  # exists (not 404/405) and is protected
-    assert c.post("/api/me/logout-everywhere", headers={"X-Auth-Request-User": "alice"}).status_code in (200, 204)
+    assert c.post("/api/me/logout-everywhere", headers={"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111"}).status_code in (200, 204)
 
 
 @mark("docs/design/06-operations.md §7: session-wide logout = rotate cookie_secret + flush Valkey + revoke Keycloak sessions")

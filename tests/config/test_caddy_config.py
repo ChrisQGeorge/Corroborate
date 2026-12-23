@@ -21,7 +21,8 @@ MUST_STRIP = {
     "x-auth-request-groups", "x-auth-request-access-token", "x-auth-request-redirect", "x-real-ip", "x-original-url",
     "x-original-uri", "x-rewrite-url", "forwarded",
 }
-ALLOWED_COPY = {"x-auth-request-user", "x-auth-request-email"}  # the only identity headers that may reach the api
+# The only identity headers that may reach the api, each under its own name: User is the account id (sub).
+ALLOWED_COPY = {"x-auth-request-user", "x-auth-request-email", "x-auth-request-preferred-username"}
 APP_ONLY = [{"not": [{"path": ["/auth", "/auth/*"]}]}]  # the one allowed matcher on app headers (Keycloak sends its own)
 
 
@@ -142,16 +143,20 @@ def test_air_12_strict_sni_host(server):
     assert server.get("strict_sni_host") is True
 
 
-def test_air_15_only_two_identity_headers_copied_to_api(handlers):
+def test_air_15_only_identity_headers_copied_to_api_unrenamed(handlers):
     fa = [h for h, _, _ in handlers if h.get("handler") == "reverse_proxy" and any(d.startswith("oauth2-proxy:") for d in dials(h)) and h.get("handle_response")]
     assert len(fa) == 1, "expected exactly one forward_auth (reverse_proxy to oauth2-proxy with handle_response)"
-    set_names = set()
+    set_names, sources = set(), {}
     for hr in fa[0]["handle_response"]:
         for r in hr.get("routes", []):
             for x in r.get("handle", []):
                 if x.get("handler") == "headers":
-                    set_names |= {k.lower() for k in x.get("request", {}).get("set", {})}
+                    for k, v in x.get("request", {}).get("set", {}).items():
+                        set_names.add(k.lower())
+                        sources[k.lower()] = v
     assert set_names == ALLOWED_COPY, f"copy_headers drifted: {sorted(set_names)}"
+    renamed = {k: v for k, v in sources.items() if [x.lower() for x in v] != [f"{{http.reverse_proxy.header.{k}}}"]}
+    assert not renamed, f"identity header filled from another header: {renamed}"
     assert fa[0]["rewrite"] == {"method": "GET", "uri": "/oauth2/auth"}
 
 

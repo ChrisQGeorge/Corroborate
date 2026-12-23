@@ -39,4 +39,4 @@ def healthz() -> dict[str, bool]:
 
 @app.get("/api/me")
 def me(user: User = Depends(current_user)) -> dict[str, str]:
-    return {"user": user.name, "email": user.email}
+    return {"id": user.sub, "user": user.username, "email": user.email}

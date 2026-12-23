@@ -24,12 +24,18 @@ tables in the first file.
 In staging and prod, `keycloak` also joins `egress`, its only route to the external SMTP relay. `egress` publishes no
 ports and no other service joins it. It does not restrict which hosts `keycloak` may contact.
 
-## Username header
+## Identity headers
 
-oauth2-proxy places the subject UUID in `X-Auth-Request-User`. Caddy's `copy_headers` renames
-`X-Auth-Request-Preferred-Username` to `X-Auth-Request-User`, so the API receives the Keycloak username and email and
-nothing else. Usernames are immutable (`editUsernameAllowed: false`). `user_id_claim` must stay unset in the
-oauth2-proxy configuration: it aliases the email claim and would put the username in the email header.
+The API identifies an account by the Keycloak `sub`. oauth2-proxy puts it in `X-Auth-Request-User`, and Caddy copies
+that header, `X-Auth-Request-Preferred-Username` and `X-Auth-Request-Email` under their own names. The API answers 401
+unless exactly one `X-Auth-Request-User` header holds a canonical lowercase UUID. Username and email are display only.
+`GET /api/me` returns `id`, `user` and `email`. Data that records an owner (none exists yet) must key on `id`.
+
+A username that is deleted and registered again receives a new `sub`, so it is a different account. The realm must keep
+the client scopes that supply the claims: `basic` (`sub`) and `profile` (`preferred_username`).
+
+No user claim override (`user_id_claim`, `oidc_user_claim`) may be set in the oauth2-proxy configuration: it would
+replace the `sub` in `X-Auth-Request-User`.
 
 ## Logout
 

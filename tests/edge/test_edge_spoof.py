@@ -22,6 +22,15 @@ SPOOF = {
 }
 
 
+# A well-formed account id that is not the caller's, under every identity header name and spelling.
+VICTIM = "99999999-9999-4999-8999-999999999999"
+ID_SPOOF = {name: VICTIM for name in (
+    "X-Auth-Request-User", "x-auth-request-USER", "X_Auth_Request_User", "X-Auth-Request_User",
+    "X-Auth-Request-Preferred-Username", "X_Auth_Request_Preferred_Username",
+    "X-Forwarded-User", "X-Forwarded-Preferred-Username", "Remote-User",
+)}
+
+
 def _assert_not_spoofed(r):
     assert r.status_code == 401, (r.status_code, r.text[:200])
     assert "spoof" not in r.text.lower()
@@ -33,6 +42,11 @@ def test_no_cookie_401(client):
 
 def test_spoofed_headers_without_session_401(client):
     _assert_not_spoofed(client.get("/api/me", headers=SPOOF))
+
+
+@pytest.mark.parametrize("name", sorted(ID_SPOOF))
+def test_spoofed_account_id_without_session_401(client, name):
+    _assert_not_spoofed(client.get("/api/me", headers={name: VICTIM}))
 
 
 def test_spoofed_headers_other_paths_not_200(client):
@@ -61,3 +75,12 @@ def test_valid_session_ignores_spoof(client):
     assert r.status_code == 200
     assert r.json()["user"] != "admin-spoof"
     assert r.json()["email"] != "admin-spoof@evil.test"
+
+
+@pytest.mark.skipif(not os.environ.get("EDGE_SESSION_COOKIE"), reason="no EDGE_SESSION_COOKIE (smoke test covers the logged-in path)")
+def test_valid_session_keeps_its_own_account_id(client):
+    name, _, value = os.environ["EDGE_SESSION_COOKIE"].partition("=")
+    own = client.get("/api/me", cookies={name: value}).json()
+    r = client.get("/api/me", headers=ID_SPOOF, cookies={name: value})
+    assert r.status_code == 200
+    assert r.json() == own and own["id"] != VICTIM

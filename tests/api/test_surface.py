@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 from app.main import app
 
-ID = {"X-Auth-Request-User": "alice", "X-Auth-Request-Email": "alice@example.com"}
+ID = {"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111", "X-Auth-Request-Preferred-Username": "alice", "X-Auth-Request-Email": "alice@example.com"}
 
 
 @pytest.fixture
@@ -55,5 +55,5 @@ def test_responses_are_json_only(client):
 
 def test_no_token_material_in_me_response(client):
     r = client.get("/api/me", headers={**ID, "Authorization": "Bearer secret-token", "Cookie": "__Host-corroborate=secret-cookie"})
-    assert set(r.json()) == {"user", "email"}
+    assert set(r.json()) == {"id", "user", "email"}
     assert "secret" not in r.text

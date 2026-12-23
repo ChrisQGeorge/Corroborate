@@ -32,7 +32,8 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
 # Headers the api may read from the request. Anything else (X-Forwarded-*, X-Real-Ip, Forwarded) would be a new trust decision.
 TRUSTED_REQUEST_HEADERS = {
     "x-auth-request-user": "set only by oauth2-proxy via Caddy copy_headers (docs/design/04, 05)",
-    "x-auth-request-email": "same hop as above",
+    "x-auth-request-preferred-username": "same hop as above; display only",
+    "x-auth-request-email": "same hop as above; display only",
 }
 # Settings whose NAME looks secret-bearing must never have a non-empty default. Exceptions need a reason.
 SECRET_DEFAULT_ALLOWLIST: dict[str, str] = {}
@@ -144,7 +145,7 @@ def violations_debug_docs(a):
             out.append(f"{attr}={getattr(a, attr)!r} (policy: no schema/docs in ANY environment)")
     client = TestClient(a, base_url=f"http://{HOST}", raise_server_exceptions=False)
     for p in ("/docs", "/redoc", "/openapi.json", "/api/openapi.json", "/api/docs"):
-        if client.get(p, headers={"X-Auth-Request-User": "alice"}).status_code != 404:
+        if client.get(p, headers={"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111"}).status_code != 404:
             out.append(f"GET {p} is served")
     return out
 
@@ -152,7 +153,7 @@ def violations_debug_docs(a):
 def violations_error_leak(a, boom_path):
     """Hit a route that raises; the body must be generic, with no traceback, path, module or exception text."""
     client = TestClient(a, base_url=f"http://{HOST}", raise_server_exceptions=False)
-    r = client.get(boom_path, headers={"X-Auth-Request-User": "alice"})
+    r = client.get(boom_path, headers={"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111"})
     out = []
     if r.status_code != 500:
         out.append(f"expected 500 from the failing route, got {r.status_code}")
@@ -251,7 +252,7 @@ def test_air_12_only_oauth2_proxy_headers_are_read():
 def test_air_12_forwarded_headers_cannot_steer_the_host_check():
     c_good = TestClient(app, base_url=f"http://{HOST}")
     c_bad = TestClient(app, base_url="http://evil.example")
-    ID = {"X-Auth-Request-User": "alice"}
+    ID = {"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111"}
     # a good Host stays good whatever X-Forwarded-Host claims, and a bad Host cannot be laundered by it
     assert c_good.get("/api/me", headers={**ID, "X-Forwarded-Host": "evil.example", "Forwarded": "host=evil.example"}).status_code == 200
     for h in ({"X-Forwarded-Host": HOST}, {"Forwarded": f"host={HOST}"}, {"X-Original-Host": HOST}, {"X-Forwarded-Proto": "https", "X-Forwarded-Host": HOST}):
@@ -273,7 +274,7 @@ def test_air_12_only_the_user_header_authenticates(h):
 
 def test_air_12_forwarded_for_does_not_change_the_response():
     c = TestClient(app, base_url=f"http://{HOST}")
-    ID = {"X-Auth-Request-User": "alice", "X-Auth-Request-Email": "a@x.test"}
+    ID = {"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111", "X-Auth-Request-Email": "a@x.test"}
     base = c.get("/api/me", headers=ID)
     spoof = c.get("/api/me", headers={**ID, "X-Forwarded-For": "127.0.0.1", "X-Real-Ip": "127.0.0.1", "X-Forwarded-Proto": "http"})
     assert (base.status_code, base.json()) == (spoof.status_code, spoof.json())

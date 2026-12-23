@@ -108,11 +108,14 @@ def main():
     try: j = json.loads(me.body)
     except Exception: pass
     check(me.status == 200 and j.get("user") == user, "/api/me with session -> 200 and real username", f"{me.status} {me.body[:100]}")
+    try: canonical = str(uuid.UUID(j.get("id", ""))) == j["id"]
+    except Exception: canonical = False
+    check(canonical, "/api/me id is a canonical UUID", me.body[:100])
     # spoof WITH valid session must not override
     me2 = c.req("GET", f"{ORIGIN}/api/me", headers={"X-Auth-Request-User": "admin", "X-Auth-Request-Email": "a@evil.test", "X-Forwarded-User": "admin"})
     try: j2 = json.loads(me2.body)
     except Exception: j2 = {}
-    check(me2.status == 200 and j2.get("user") == user, "spoofed headers WITH valid session still resolve to the real user", me2.body[:100])
+    check(me2.status == 200 and j2.get("user") == user and j2.get("id") == j.get("id"), "spoofed headers WITH valid session still resolve to the real user", me2.body[:100])
     # cookie flags
     sc = [h for h in c.raw_set_cookie if h.startswith("__Host-corroborate")]
     flags = sc[-1].lower() if sc else ""

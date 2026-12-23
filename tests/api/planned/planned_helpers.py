@@ -35,4 +35,4 @@ def mark(doc: str):
     return deco
 
 
-ID = {"X-Auth-Request-User": "alice", "X-Auth-Request-Email": "alice@example.com"}
+ID = {"X-Auth-Request-User": "11111111-1111-4111-8111-111111111111", "X-Auth-Request-Preferred-Username": "alice", "X-Auth-Request-Email": "alice@example.com"}
