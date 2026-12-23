@@ -9,7 +9,7 @@ The module and function names are **proposals made by the tests**, not decisions
 
 Run: `tests/scripts/test.sh` (unit stage; planned tests run as xfail). Show them: `pytest -c tests/api/pytest.ini -m planned -rx tests`. See what they fail on today: add `--runxfail`.
 
-Totals: **72 tests, 124 cases**; 121 api cases run in the unit stage, 3 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
+Totals: **109 tests, 210 cases**; 207 api cases run in the unit stage, 3 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
 
 Not covered by a test here because the repo's test image has no access to them (config, not code): Keycloak realm settings (refresh rotation, features-disabled list), Caddy rules (those are asserted live in `tests/edge/test_edge_headers.py` and `test_edge_spoof.py`), and the `.fga.yaml` model test from design 05 §3 (belongs with the future `authz/` directory).
 
@@ -29,11 +29,6 @@ Not covered by a test here because the repo's test image has no access to them (
 | `api/planned/test_planned_bff_sessions.py` | `test_api_has_no_session_module_surface` | 1 | `docs/adr/0010-bff-sessions.md` | the api never mints, stores or validates tokens/sessions (no custom session code) |
 | `api/planned/test_planned_capture.py` | `test_file_upload_refused` | 1 | `docs/adr/0008-capture-dont-upload.md` | contributors submit URLs only; a file upload is refused |
 | `api/planned/test_planned_capture.py` | `test_only_http_urls` | 6 | `docs/adr/0008-capture-dont-upload.md` | only public http(s) URLs; no file:, ftp:, data: or offline sources |
-| `api/planned/test_planned_capture.py` | `test_ssrf_private_ranges_refused` | 9 | `docs/design/04-security-and-threat-model.md` | §3.4/TB4: SSRF guard refuses private, link-local and metadata addresses |
-| `api/planned/test_planned_capture.py` | `test_ssrf_dns_rebinding_and_redirects` | 1 | `docs/design/04-security-and-threat-model.md` | TB4: DNS is resolved THEN checked; a public name resolving to a private IP is refused; redirects re-checked |
-| `api/planned/test_planned_capture.py` | `test_existing_capture_reused` | 1 | `docs/design/02-evidence-pointers.md` | §7 Capture: reuse an existing Wayback capture before calling Save Page Now |
-| `api/planned/test_planned_capture.py` | `test_new_capture_records_hash` | 1 | `docs/design/02-evidence-pointers.md` | §7 Capture: new capture records capture_ref and the sha256 of the captured bytes |
-| `api/planned/test_planned_capture.py` | `test_wayback_refusal_means_page_level_only` | 1 | `docs/design/02-evidence-pointers.md` | §7 + OD-4 default: if Wayback refuses, the item stays proposed, capture_ref null, NO self-storage |
 | `api/planned/test_planned_change_requests.py` | `test_legal_transitions` | 8 | `docs/design/03-contribution-and-review.md` | §3 CR state machine |
 | `api/planned/test_planned_change_requests.py` | `test_terminal_states_have_no_exits` | 2 | `docs/design/03-contribution-and-review.md` | §3 CR state machine (merged/closed are terminal) |
 | `api/planned/test_planned_change_requests.py` | `test_no_force_merge_event` | 1 | `docs/design/03-contribution-and-review.md` | §3: there is no force merge; moderators can only close |
@@ -60,6 +55,48 @@ Not covered by a test here because the repo's test image has no access to them (
 | `api/planned/test_planned_data_store.py` | `test_forbidden_dolt_procedures_guarded` | 4 | `docs/design/04-security-and-threat-model.md` | §3.6: the api's Dolt user cannot reset --hard, push or alter remotes |
 | `api/planned/test_planned_data_store.py` | `test_writes_target_cr_branch_never_main` | 1 | `docs/design/04-security-and-threat-model.md` | §3.6 + FR-20: no direct writes to main; CRs are Dolt branches |
 | `api/planned/test_planned_data_store.py` | `test_settings_require_dolt_dsn_outside_dev` | 1 | `docs/design/04-security-and-threat-model.md` | §3.6: Dolt DSN is a required secret outside dev (no defaults, *_FILE capable) |
+| `api/planned/test_planned_evidence_links.py` | `test_gov_hosts_are_trusted` | 4 | `docs/design/04-security-and-threat-model.md` | §3.9 Trusted-source list: https hosts whose final label is exactly gov |
+| `api/planned/test_planned_evidence_links.py` | `test_untrusted_and_lookalike_hosts_do_not_match` | 13 | `docs/design/04-security-and-threat-model.md` | §3.9 Trusted-source list: look-alike suffix, userinfo, trailing dot, IDN, IP and http forms do not match |
+| `api/planned/test_planned_evidence_links.py` | `test_named_hosts_are_exact_and_none_by_default` | 1 | `docs/adr/0014-trusted-source-content.md` | a host outside .gov is trusted only when the list names it exactly (CourtListener is not listed by default) |
+| `api/planned/test_planned_evidence_links.py` | `test_unlisted_url_content_is_never_requested` | 1 | `docs/adr/0014-trusted-source-content.md` | content of a URL outside the trusted list is never requested |
+| `api/planned/test_planned_evidence_links.py` | `test_redirect_off_the_trusted_list_is_refused` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9 Trusted-source list: every redirect hop must be listed, so a redirect cannot leave the tier |
+| `api/planned/test_planned_evidence_links.py` | `test_trusted_host_resolving_to_private_address_is_refused` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: a listed host that resolves to a non-public address is refused |
+| `api/planned/test_planned_evidence_links.py` | `test_extracted_page_text_is_plain` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: extracted content is returned as plain text, never HTML |
+| `api/planned/test_planned_evidence_links.py` | `test_oversized_source_is_refused` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: extraction enforces a size cap |
+| `api/planned/test_planned_evidence_links.py` | `test_file_pin_hashes_bytes_and_stores_no_text` | 1 | `docs/design/02-evidence-pointers.md` | §6: files are pinned by the sha256 of their bytes, with a hash per passage and no source text |
+| `api/planned/test_planned_evidence_links.py` | `test_page_pin_ignores_markup_and_whitespace_noise` | 1 | `docs/design/02-evidence-pointers.md` | §6: a page is pinned on its normalised main text, so changes outside it do not register |
+| `api/planned/test_planned_evidence_links.py` | `test_change_to_cited_passage_requires_revalidation` | 4 | `docs/design/02-evidence-pointers.md` | §6: an unchanged cited passage keeps the item approved; a changed or missing one requires re-validation |
+| `api/planned/test_planned_evidence_links.py` | `test_changed_cited_passage_is_not_repinned` | 1 | `docs/design/02-evidence-pointers.md` | §6: a changed cited passage is never re-pinned automatically |
+| `api/planned/test_planned_evidence_links.py` | `test_fetch_failure_keeps_status_without_excerpt` | 6 | `docs/design/02-evidence-pointers.md` | §6: a failed fetch is not a change; the status is kept and no excerpt is shown |
+| `api/planned/test_planned_evidence_links.py` | `test_burst_of_changes_pauses_host` | 1 | `docs/design/02-evidence-pointers.md` | §6 Host pause: several changes on one host in a short window pause its live content and alert moderators |
+| `api/planned/test_planned_evidence_links.py` | `test_host_signals_pause_live_content` | 2 | `docs/design/02-evidence-pointers.md` | §6 Host pause: a TLS failure or a redirect to another host pauses the host |
+| `api/planned/test_planned_evidence_links.py` | `test_approval_requires_the_confirmed_version` | 1 | `docs/design/03-contribution-and-review.md` | §7: approval pins the exact version the reviewer confirmed |
+| `api/planned/test_planned_evidence_links.py` | `test_non_public_addresses_refused` | 16 | `docs/design/04-security-and-threat-model.md` | §3.9 Liveness check: non-public IPv4, IPv6 and mapped addresses are refused |
+| `api/planned/test_planned_evidence_links.py` | `test_mixed_answers_refused` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: one non-public answer among several refuses the name |
+| `api/planned/test_planned_evidence_links.py` | `test_other_ports_and_schemes_refused` | 3 | `docs/design/04-security-and-threat-model.md` | §3.9: only http and https on ports 80 and 443 |
+| `api/planned/test_planned_evidence_links.py` | `test_connects_to_the_checked_address` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: the connection uses the address that was checked; a second lookup cannot change it |
+| `api/planned/test_planned_evidence_links.py` | `test_redirect_to_private_address_is_not_followed` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: each redirect is checked again |
+| `api/planned/test_planned_evidence_links.py` | `test_redirect_limit` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: at most three redirects are followed |
+| `api/planned/test_planned_evidence_links.py` | `test_head_then_get_without_reading_the_body` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: HEAD first, GET as a fallback, and the response body is never read |
+| `api/planned/test_planned_evidence_links.py` | `test_no_cookies_or_credentials_sent` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: no cookies or credentials are sent |
+| `api/planned/test_planned_evidence_links.py` | `test_timeouts_are_short` | 1 | `docs/design/04-security-and-threat-model.md` | §3.9: short timeouts |
+| `api/planned/test_planned_evidence_links.py` | `test_link_check_rate_limits` | 2 | `docs/design/04-security-and-threat-model.md` | §3.9: rate limits per domain and per account |
+| `api/planned/test_planned_evidence_links.py` | `test_ambiguous_results_are_unknown_or_alive` | 10 | `docs/design/02-evidence-pointers.md` | §6: refusals, server errors, timeouts and a single 404 are unknown, never dead |
+| `api/planned/test_planned_evidence_links.py` | `test_repeated_gone_is_dead` | 3 | `docs/design/02-evidence-pointers.md` | §6: only repeated 404 or 410 is dead |
+| `api/planned/test_planned_evidence_links.py` | `test_submitter_view_is_reduced` | 1 | `docs/design/02-evidence-pointers.md` | §6: the submitter sees only alive, dead or unknown, with no status text, timing or headers |
+| `api/planned/test_planned_evidence_links.py` | `test_dead_link_only_warns` | 1 | `docs/design/02-evidence-pointers.md` | §6: a dead link warns reviewers and never rejects or removes the item |
+| `api/planned/test_planned_evidence_links.py` | `test_rendered_link_attributes` | 1 | `docs/design/02-evidence-pointers.md` | §6 Link rules: rel attributes and a visible domain |
+| `api/planned/test_planned_evidence_links.py` | `test_blocked_domain` | 1 | `docs/design/02-evidence-pointers.md` | §6 Link rules: a blocked domain cannot be proposed and is not rendered as a link |
+| `api/planned/test_planned_evidence_links.py` | `test_lookalike_domain_warning` | 1 | `docs/design/02-evidence-pointers.md` | §6 Link rules: an internationalised domain shows its Punycode form and a warning |
+| `api/planned/test_planned_evidence_links.py` | `test_save_to_wayback_is_a_link_only` | 1 | `docs/design/02-evidence-pointers.md` | §7: readers are offered a save-to-Wayback link that their own browser opens |
+| `api/planned/test_planned_evidence_links.py` | `test_proposal_of_unlisted_url_makes_no_content_or_archive_request` | 1 | `docs/design/02-evidence-pointers.md` | §7: proposing an unlisted URL reads nothing and requests no archive copy |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_route_requires_identity` | 1 | `docs/design/03-contribution-and-review.md` | §11 Flags: route POST /api/catalog/items/{id}/flags requires an identity |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_reason_codes` | 4 | `docs/design/03-contribution-and-review.md` | §11 Flags: any account can flag an approved item with a listed reason |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_refusals` | 1 | `docs/design/03-contribution-and-review.md` | §11 Flags: an unknown reason and a flag on an unapproved item are refused |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_limits_per_account` | 1 | `docs/design/03-contribution-and-review.md` | §11 Flags: per-account limits, including one open flag per account per item |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_threshold_queues_rereview` | 1 | `docs/design/03-contribution-and-review.md` | §11 Flags: a threshold of distinct accounts returns the item to review without rejecting it |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_cannot_be_resolved_by_flagger_or_author` | 2 | `docs/design/03-contribution-and-review.md` | §11 Flags: neither the flagger nor the item's author can resolve a flag |
+| `api/planned/test_planned_evidence_links.py` | `test_flag_resolution_requires_reviewer_and_reason` | 1 | `docs/design/03-contribution-and-review.md` | §11 Flags: a reviewer resolves a flag with a reason; other accounts cannot |
 | `api/planned/test_planned_no_doc_storage.py` | `test_no_source_text_columns_in_schema` | 1 | `docs/adr/0001-no-document-storage.md` | + 01 §5 I8: no table has a column that could hold source text |
 | `api/planned/test_planned_no_doc_storage.py` | `test_quote_text_anchor_off_by_default_and_capped` | 1 | `docs/design/01-data-model.md` | §5 I8: anchor.quote_text allowed only if OD-1 selects it, capped at 64 chars; default OFF |
 | `api/planned/test_planned_no_doc_storage.py` | `test_excerpt_cache_is_ttl_and_memory_only` | 1 | `docs/design/02-evidence-pointers.md` | §5.4: resolved excerpts live only in an in-memory TTL cache (default 24h), never on disk |
@@ -87,3 +124,16 @@ Not covered by a test here because the repo's test image has no access to them (
 | `edge/test_edge_planned_bff.py` | `test_session_cookie_name` | 1 | `docs/design/04-security-and-threat-model.md` | §3.3 session cookie is named __Host-corroborate_session (oauth2-proxy.cfg currently sets __Host-corroborate) |
 | `edge/test_edge_planned_bff.py` | `test_logout_invalidates_server_session` | 1 | `docs/design/04-security-and-threat-model.md` | §6.5 logout invalidates the server session (replaying the cookie -> 401) |
 | `edge/test_edge_planned_bff.py` | `test_no_jwt_reaches_the_browser` | 1 | `docs/adr/0010-bff-sessions.md` | + NFR-2: the browser never sees an access, refresh or ID token (no JWT in any response) |
+
+## Retired tests
+
+Retired on 2026-12-22 because ADR-0014 contradicts them: the server does not capture submitted pages.
+
+| Test (formerly in `api/planned/test_planned_capture.py`) | Reason | Now covered by |
+|---|---|---|
+| `test_existing_capture_reused` | required the server to look up and reuse a Wayback capture of any URL; it makes no archive request (OD-23) | `test_proposal_of_unlisted_url_makes_no_content_or_archive_request` |
+| `test_new_capture_records_hash` | required a hash of captured bytes for any URL; content outside the trusted list is never read | `test_unlisted_url_content_is_never_requested`, `test_file_pin_hashes_bytes_and_stores_no_text` |
+| `test_wayback_refusal_means_page_level_only` | page-level only was the fallback when capture failed; it is now the rule outside the trusted list | `test_proposal_of_unlisted_url_makes_no_content_or_archive_request` |
+
+Replaced rather than retired: `test_ssrf_private_ranges_refused` and `test_ssrf_dns_rebinding_and_redirects` guarded a capture step that no longer exists. The same guard applies to the liveness check and the fetcher: `test_non_public_addresses_refused`, `test_mixed_answers_refused`, `test_connects_to_the_checked_address`, `test_redirect_to_private_address_is_not_followed`, `test_trusted_host_resolving_to_private_address_is_refused`.
+

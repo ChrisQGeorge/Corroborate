@@ -3,6 +3,7 @@
 - Status: Draft v0.1
 - Date: 2026-12-18
 - Parent: SDD §8, NFR-1..7
+- Revised: 2026-12-22 (ADR-0014)
 
 ## Purpose and scope
 
@@ -61,7 +62,7 @@ Trolls and brigades; motivated parties wanting content removed or inserted; doxx
 - Listens only on the `internal` network; `TrustedHostMiddleware` with the internal hostnames; Starlette ≥1.1.0.
 - Identity: a single dependency reads `X-Auth-Request-User` (and email for display only). If the header is missing on a protected route → 401. The api trusts it because the network admits only oauth2-proxy; a CI test proves that a spoofed header through the public edge is ignored.
 - Authorisation: every mutating endpoint and privileged read calls OpenFGA `Check` (`05-authorization-model.md`). Deny by default. No role logic hand-coded in handlers beyond calling `require(relation, object)`.
-- Input: Pydantic strict models; length caps; EDTF validated by a parser; URLs validated, with an SSRF guard for capture (workers resolve DNS and refuse private, link-local and metadata ranges; egress allowlist per adapter).
+- Input: Pydantic strict models; length caps; EDTF validated by a parser; URLs validated as http or https. Source content is read only from trusted-source hosts (§3.9).
 - Output: JSON only; the SPA renders text as text (no `dangerouslySetInnerHTML`); Markdown in talk pages rendered with a sanitiser and a strict allowlist.
 - Rate limits per account and per IP (Valkey token buckets) on writes, proposals, talk posts and resolve calls.
 
@@ -77,6 +78,24 @@ Static Vite + React build, no server-side rendering. Next.js is rejected because
 ### 3.8 Supply chain and runtime
 Images pinned by tag (+digest in production); Trivy scan in CI and weekly; containers `read_only: true` where possible, `no-new-privileges`, `cap_drop: [ALL]`, non-root users; secrets via SOPS-encrypted files (production) or a gitignored `.env` (dev); Renovate for update PRs.
 
+### 3.9 Contributed links and outbound requests (ADR-0014)
+**Trusted-source list.** Content is fetched only from listed hosts; the list starts with `.gov`, and other hosts are added one at a time [Accepted]. For every other URL nothing is read, parsed, excerpted or stored. Rules for the list [Proposed]:
+- It is a file in the repository and changes only through a reviewed pull request.
+- `https` only. The parsed hostname is matched, not the URL string: for `.gov`, the final label is exactly `gov`; named hosts match exactly. A look-alike suffix (`x.gov.example.com`, `x.gov.uk`), userinfo, a trailing dot, an internationalised name and an IP address do not match.
+- Every redirect hop must also be on the list and pass the public-address check below, so an open redirect on a listed site cannot leave the tier.
+- Listed means "may fetch", not "safe": extraction is sandboxed with size and time caps, and output is rendered as plain text, never HTML.
+
+**Liveness check** [Proposed]. It applies to URLs outside the list. A check is still the server contacting an address that a stranger chose, so it is guarded:
+- It runs in its own service with an outbound-only network and no route to internal services, and holds no store credentials beyond what returning a result needs.
+- http and https on ports 80 and 443 only.
+- The name is resolved and every non-public address is refused (IPv4, IPv6 and IPv4-mapped forms: loopback, private, link-local, shared, multicast, unspecified and reserved ranges). The connection is made to the exact address that was checked, so a second lookup cannot change it.
+- Each redirect is checked again in the same way, with at most 3.
+- HEAD, falling back to GET with the response body never read. Short timeouts. No cookies or credentials.
+- Rate limits per domain and per account.
+- The submitter sees only alive, dead or unknown: never status text, timing or headers.
+
+**Display** [Proposed]. The link rules of design 02 §6 apply: `rel="nofollow ugc noopener noreferrer"`, a visible domain, http and https only, a moderator-run domain blocklist and a lookalike-domain warning.
+
 ## 4. STRIDE summary (selected)
 
 | Boundary | Threat | Control |
@@ -86,15 +105,23 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 | TB1 | DoS | CDN shield, CrowdSec, rate limits, cacheable reads, degraded static mode |
 | TB2 | Elevation via a missed authz check | OpenFGA deny-by-default helper; endpoint test matrix (each role × each endpoint) |
 | TB3 | Tampering with `main` | Merges only via the CR workflow; transparency log; audit log; backups |
-| TB4 | SSRF via the capture URL | DNS-resolve-then-check, private-range denylist, egress allowlist, no redirects to private ranges |
-| TB4 | Malicious source content (PDF exploits) | Extraction in a sandboxed worker container (no network after fetch, seccomp, size and time limits, read-only rootfs) |
+| TB4 | SSRF via a contributed URL | Isolated link checker with no internal route; refuse non-public addresses and connect to the checked address; re-check each redirect; results reduced to alive, dead or unknown (§3.9) |
+| TB4 | Contributed URL used to scan or hammer a third party | Ports 80 and 443 only; per-domain and per-account rate limits; no status detail returned |
+| TB4 | Content read from an arbitrary address | Exact trusted-host matching, on every redirect hop (§3.9) |
+| TB4 | Trusted site defaced or altered | Passage hashes against the reviewer-approved pin; excerpt hidden and re-validation required; host pause (design 02 §6) |
+| TB4 | Malicious source content (PDF exploits, script in a page) | Extraction in a sandboxed worker container (no network after fetch, seccomp, size and time limits, read-only rootfs) |
 | Insider | Rogue reviewer blesses junk | N-approval on hot scopes, audit, after-the-fact reversal by CR, role revocation |
 | Insider | Operator silently rewrites history | Transparency log; published takedown entries; two-person rule for rewrites |
 | Privacy | Doxxing contributors | Pseudonyms; no emails or IPs in data; IP log retention ≤7 days; Keycloak not exposed for enumeration (CVE-2026-23511 class: uniform login error messages) |
+| TB1 | Malicious or lookalike link shown to readers | Link attributes, visible domain, lookalike warning, domain blocklist, malicious-link flag (§3.9) |
+| Insider | Flags used to suppress true evidence | Per-account limits; flags lead to review, never automatic removal; flagger and item author cannot resolve (design 03 §11) |
 | Privacy | Victim identification | Review checklists; pointers to withdrawn items break; takedown SLA |
 
 ## 5. Abuse cases
 - AC1 A fake "court filing" site is proposed as a source → catalog review checks domain ownership and publisher; `derived_from` lineage; after-the-fact rejection cascades (D11).
+- AC7 A linked page is changed after approval to show something else → detected for trusted sources by the passage hashes; not detected outside the list (ADR-0014), where readers flag it, reviewers reject it, dependants re-review.
+- AC8 A brigade flags accurate evidence → limits per account; flags only queue a review.
+- AC9 A government site is defaced → several of its items change together, or it starts to fail TLS or redirect elsewhere → live content for the host is paused and moderators are alerted. A page already altered at the first read is not caught by a hash; the reviewer's approval of the exact version is the control.
 - AC2 A brigade floods CRs to bury a timeline → per-account rate limits, new-account review throttling, lock.
 - AC3 Account farm → email verification, PoW CAPTCHA, IP reputation, reviewer eligibility thresholds (accounts are not reviewers by default).
 - AC4 A legal threat demanding removal of a true, sourced event → legal review path (OD-8), counsel, transparency report; never silent removal.
@@ -108,12 +135,14 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 4. Unknown Host header → rejected at the edge.
 5. Session: logout invalidates the server session (replaying the cookie → 401); refresh reuse revokes.
 6. ZAP baseline scan; Trivy (fail on critical/high with a fix available).
+7. A URL outside the trusted list causes no content read; look-alike hosts and redirects off the list are refused; the fetcher and link checker refuse non-public addresses; a changed cited passage is never re-pinned automatically.
+8. A flag cannot be resolved by the account that raised it or by the item's author.
 
 ## Not production ready: planned hardening
 
 This document describes the target design. The following are planned and are not yet in place; some gates in §6 depend on them.
 
-- Application-layer controls: OpenFGA-backed authorisation, the capture SSRF guard, per-account and per-IP rate limits, and "log out everywhere", together with the OpenFGA and Dolt services they rely on (§3.3 to §3.6).
+- Application-layer controls: OpenFGA-backed authorisation, the guarded link checker and the trusted-source fetcher with change detection (§3.9), evidence flags and link rules, per-account and per-IP rate limits, and "log out everywhere", together with the OpenFGA and Dolt services they rely on (§3.3 to §3.6, §3.9). No code that fetches a contributed URL exists yet.
 - Edge protections: web application firewall, CrowdSec, rate limiting and a DDoS shield (§3.1).
 - Network restriction of the identity provider's administration interface (§3.2).
 - Automated base image and digest updates (§3.8).

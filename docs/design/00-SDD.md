@@ -8,7 +8,7 @@
 | Authors | ChrisQGeorge (maintainer) |
 | Companion docs | `01-data-model.md`, `02-evidence-pointers.md`, `03-contribution-and-review.md`, `04-security-and-threat-model.md`, `05-authorization-model.md`, `06-operations.md`, `../adr/*`, `OPEN-DECISIONS.md` |
 
-Requirement keywords MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Every decision carries a status tag: **[Accepted]** marks a decision made by the maintainer on 2026-12-18; **[Proposed]** marks a proposal that is not yet agreed. Requirements trace to ADRs and to the open-decision register (OD-n).
+Requirement keywords MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Every decision carries a status tag: **[Accepted]** marks a decision made by the maintainer, on 2026-12-18 unless a later date is given; **[Proposed]** marks a proposal that is not yet agreed. Requirements trace to ADRs and to the open-decision register (OD-n).
 
 ---
 
@@ -53,8 +53,8 @@ Corroborate is a collaborative evidence-linking and timeline platform. It turns 
 |---|---|
 | **Source** | A publisher or origin of documents, such as the DOJ Epstein Library, CourtListener/RECAP, SEC EDGAR or a newspaper. It carries a trust assessment. |
 | **Evidence item** | A catalogued, citable document or record from a source, e.g. EFTA00326497, or a docket entry. It lives in the *evidence catalog*. Versioned. |
-| **Evidence version** | One retrieved state of an evidence item: content hash, retrieval time, extractor version. |
-| **Pointer** | A reference *into* an evidence version: a stable key plus a locator (page, record field, text anchor). It never contains a copy of the document. See `02-evidence-pointers.md`. |
+| **Evidence version** | One recorded state of an evidence item. For items on trusted sources: content hash, passage hashes, retrieval time, extractor version. Other items carry no hash (ADR-0014). |
+| **Pointer** | A reference *into* an evidence version: a stable key plus a locator (page, record field, text anchor). It never contains a copy of the document. Text anchors and pins exist for trusted-source items only. See `02-evidence-pointers.md`. |
 | **Statement** | What a specific evidence item says, expressed as a pointer plus a neutral contributor-written paraphrase. "Driver's 302, p.4, says he drove X to Teterboro on 1999-03-12." |
 | **Entity** | A person, organisation, place, aircraft, vehicle, vessel, property or account. It has aliases. |
 | **Event** | Something that happened at a time (with explicit uncertainty), optionally at a place, with participant entities in roles. It is the unit of a timeline. |
@@ -77,7 +77,7 @@ Rows tagged Proposed are not yet agreed.
 | # | Decision | Status | ADR |
 |---|---|---|---|
 | D1 | No document storage for DOJ/Epstein files. Relationships and references only. | Accepted | ADR-0001 |
-| D2 | Excerpts are pointers into the source, resolved at view time, not copies. Fallbacks apply where a source serves no text (see D2a). | Accepted | ADR-0001, ADR-0002 |
+| D2 | Excerpts are pointers into the source, resolved at view time, not copies. Since D15, excerpts exist for trusted sources only; fallbacks apply where a source serves no text (see D2a). | Accepted | ADR-0001, ADR-0002, ADR-0014 |
 | D2a | DOJ files have no text endpoint (age gate, scans, re-uploads). The pointer is EFTA ID + page, with a text anchor as an option. **Open: OD-1.** | Source survey, 2026-12-18 | ADR-0002 |
 | D3 | Redaction of source documents is the publishing agency's responsibility. No victim-name list, no AI screening of sources. | Accepted | ADR-0003 |
 | D4 | Moderation in the style of Wikipedia, git and peer review applies to user-authored content and to what enters timelines, not to source files. Moderators can lock. | Accepted | ADR-0004 |
@@ -86,11 +86,12 @@ Rows tagged Proposed are not yet agreed.
 | D7 | Dolt as the data backend (SQL with branch/merge/diff). One shared database; per-person scoping happens through ownership routing, not separate repos. | Proposed (preferred direction) | ADR-0005 |
 | D8 | Code repo and data are separate. The code is public; data is managed by the app. | Accepted | ADR-0006 |
 | D9 | An evidence catalog gates all citation. DOJ files are catalogued by default. Anyone may propose items. Catalog review checks provenance (accuracy, tags, true primary source, rule violations), not relevance. Usage is tracked. | Accepted | ADR-0007 |
-| D10 | Capture, don't upload. Contributors submit URLs, not files. Offline sources are not accepted. | Accepted | ADR-0008 |
+| D10 | Submit links, don't upload. Contributors submit URLs, not files. Offline sources are not accepted. The former server-side capture step is superseded by D15. | Accepted | ADR-0008 |
 | D11 | Source trust is decided by reviewer judgement, not a fixed allowlist. A source can be rejected after the fact, and its dependants go to a review queue. | Accepted | ADR-0007 |
 | D12 | Off-the-shelf, hardened identity and security. Backend in Python/FastAPI. | Accepted | ADR-0009..0012 |
 | D13 | Keycloak (not Zitadel), oauth2-proxy BFF sessions, OpenFGA, Caddy edge, a static React SPA (no Next.js). | Proposed (based on CVE evidence; approach accepted) | ADR-0009..0012 |
 | D14 | Local fork client: a user works on their own fork locally with no approval, and approval requests are generated automatically on proposing a merge upstream. Shape proposed. | Accepted (capability); shape Proposed | ADR-0013 |
+| D15 | Content is fetched and shown live only for hosts on a trusted-source list, which starts with `.gov`; a change on such a source requires re-validation. For every other URL the application never reads, parses, excerpts or stores the content; people review and flag, and at most the application checks that the link is alive. | Accepted (2026-12-22); mechanics proposed | ADR-0014 |
 
 ---
 
@@ -102,11 +103,12 @@ Rows tagged Proposed are not yet agreed.
 - FR-1. The system MUST maintain a catalog of evidence items. Each item has a source, a type, a stable key, a resolvable locator, tags, a description and a version history.
 - FR-2. DOJ Epstein Library items MUST be catalogued by a system importer (metadata only: EFTA ID, data set, page count where known, URL), pre-approved as provenance-verified. **[Accepted]**
 - FR-3. Any account MAY propose a catalog item by submitting a URL plus description and tags. It MUST NOT be possible to submit a file. **[Accepted]**
-- FR-4. On proposal, the system MUST capture the item: request a Wayback capture or locate an existing one, compute a content hash and record retrieval time. Self-storage of a snapshot only happens under OD-4.
+- FR-4. On proposal, the system MUST validate the URL (http or https only) and record the item. It MUST read, parse or excerpt source content only for hosts on the trusted-source list (initially `.gov`). For every other URL it MUST NOT read content and MAY only check that the link is alive. It MUST NOT store a copy of a submitted page. For a trusted source it MUST record the pin that the reviewer approves (content hash, passage hashes, extractor version, retrieval time). **[Accepted; pin contents proposed]**
 - FR-5. Catalog review MUST record a decision of approve, reject or request changes, with a reason, against a checklist: description accurate, tags correct, the true primary source, publicly published by a trustworthy source, no rule violations (e.g. a victim's name in user-authored text). **[Accepted]**
 - FR-6. The catalog MUST track usage of each item: count and list of the statements, events and relationships that cite it.
 - FR-7. A source or item MAY be rejected after approval. Every dependent object MUST then enter a re-review queue, and the evidence status recomputes to *broken* until review completes. **[Accepted]**
-- FR-8. The system MUST periodically re-resolve pointers and detect changes: hash mismatch, 404, withdrawal. It MUST surface "source changed" or "source unavailable" without silently altering anything.
+- FR-8. The system MUST periodically re-check trusted-source pointers. When a cited passage changes or disappears it MUST hide the live excerpt, mark the item "source changed, awaiting re-validation" and send it and its dependants to review, and MUST NOT re-pin automatically. A failed fetch is not a change. For other links there is no change detection; the system MAY check that they are alive, reporting only alive, dead or unknown, and a dead link MUST NOT reject or remove anything. **[Accepted (re-validation and tiers); mechanics proposed]**
+- FR-9. Any account MUST be able to flag an approved item, with a reason code that includes "link does not support the claim", "dead" and "malicious". Flags are limited per account, enough of them send the item back to review, and neither the flagger nor the item's author can resolve a flag. **[Accepted (flagging); limits and resolution rules proposed]**
 
 **Graph and timelines**
 - FR-10. Contributors MUST be able to create and edit entities (with aliases), events (with uncertain time, place and participants in roles), relationships (typed, time-bounded) and statements (pointer + paraphrase).
@@ -115,12 +117,12 @@ Rows tagged Proposed are not yet agreed.
 - FR-13. Times MUST support uncertainty and precision: exact instant, day, month, season, year, ranges and approximations. Encoding is EDTF (ISO 8601-2). See the data model.
 - FR-14. Evidence status MUST be computed from support and premises (§6.4). Users MUST NOT be able to set it directly.
 - FR-15. Timelines MUST be renderable as multi-lane swimlanes (one lane per entity, lanes crossing at shared events), as a map (events with places) and as a connection graph (relationships). **[Accepted]**
-- FR-16. Side-by-side cross-verification view: for any event, show every support statement grouped by stance, each with its live-resolved excerpt or page link.
+- FR-16. Side-by-side cross-verification view: for any event, show every support statement grouped by stance, each with a live-resolved excerpt (trusted sources only, hidden while awaiting re-validation) or a link to the page or record.
 - FR-17. Saved timelines MUST have stable public URLs and MUST be permalinkable to a specific `main` revision, so a citation does not drift.
 
 **Contribution and review** (detail in `03-contribution-and-review.md`)
 - FR-20. Every change MUST happen on a change request branch. There are no direct writes to `main`, including by administrators, except system importers and takedowns (FR-41).
-- FR-21. A CR MUST pass automated validation before human review: referential integrity, required support, pointers resolve, premises exist, schema version, no-PII lint on user text (advisory).
+- FR-21. A CR MUST pass automated validation before human review: referential integrity, required support, trusted-source pointers resolve and other links are well formed, premises exist, schema version, no-PII lint on user text (advisory).
 - FR-22. Reviewers MUST be routed by scope. Ownership maps entities and timelines to reviewer groups, in the style of CODEOWNERS. **[Proposed; preferred direction]**
 - FR-23. Merge requires N approvals from eligible reviewers who are not the author (N configurable per scope; default 1 for v1, 2 for locked or high-traffic scopes). **[Proposed]**
 - FR-24. Conflicts MUST be shown cell by cell and resolved in the app before merge.
@@ -161,7 +163,7 @@ Rows tagged Proposed are not yet agreed.
 | NFR-8 | Availability | Read paths are cacheable at the edge/CDN and survive backend outage in degraded mode (static snapshot of the last good `main`). Target 99.5% monthly for reads in v1. |
 | NFR-9 | Performance | Timeline view for an entity with ≤2,000 events renders in ≤2 s p95 on a mid-range laptop. API p95 ≤300 ms for reads excluding live pointer resolution. |
 | NFR-10 | Performance | Live pointer resolution is asynchronous. The page renders with page-level links first; excerpts fill in. |
-| NFR-11 | Politeness | Fetchers obey each source's rate limits and robots rules (DOJ crawl-delay 10 s; CourtListener 5/min, 125/day per token; EDGAR 10 req/s with a declared User-Agent). |
+| NFR-11 | Politeness | Fetchers obey each source's rate limits and robots rules (DOJ crawl-delay 10 s; EDGAR 10 req/s with a declared User-Agent; CourtListener 5/min, 125/day per token if listed). The link checker is limited per domain and per account. |
 | NFR-12 | Accessibility | WCAG 2.2 AA. Every visualisation has an equivalent accessible list or table view. |
 | NFR-13 | Recoverability | Encrypted offsite backups (restic). RPO 24 h, RTO 8 h for v1. A quarterly restore drill. |
 | NFR-14 | Auditability | An append-only audit log of every privileged action: merge, lock, takedown, role grant, catalog reject. |
@@ -176,9 +178,9 @@ Rows tagged Proposed are not yet agreed.
 
 ```
    Readers (no account) ──┐
-   Contributors ──────────┼──▶  Corroborate  ──▶ Public sources (DOJ, CourtListener, EDGAR,
-   Reviewers / Moderators ┘        │               Wayback, registries)   [read-only, polite]
-                                   ├──▶ Internet Archive (Save Page Now / CDX)
+   Contributors ──────────┼──▶  Corroborate  ──▶ Trusted sources (.gov)  [content, read-only, polite]
+   Reviewers / Moderators ┘        │
+                                   ├──▶ Other contributed links         [liveness check only]
                                    ├──▶ SMTP relay (verification mail)
                                    └──▶ Transparency log mirror (public)
 ```
@@ -194,8 +196,9 @@ Internet ─▶ [CDN/DDoS shield]* ─▶ Caddy (TLS, header hygiene, CSRF gate,
                                               └──▶ api (with X-Auth-Request-* headers)
              api ──▶ Dolt sql-server (graph + catalog, branches)
              api ──▶ OpenFGA ──▶ Postgres (fga)
-             api ──▶ worker queue (Valkey streams) ──▶ workers: resolver, capturer, link-checker,
-                                                         validator, status-recompute, importer
+             api ──▶ worker queue (Valkey streams) ──▶ workers: resolver (trusted hosts), validator,
+                                                         status-recompute, importer
+                                                   └──▶ link-checker (isolated, outbound only)
              web (static Vite/React build) served by nginx behind Caddy
              transparency-signer (cron) ──▶ public log
    * = phase 5 hardening; not in the bones.
@@ -209,7 +212,8 @@ Internet ─▶ [CDN/DDoS shield]* ─▶ Caddy (TLS, header hygiene, CSRF gate,
 | OpenFGA + Postgres | Yes | Relationship-based authorisation decisions |
 | Dolt sql-server | Yes | Versioned SQL store: branches, merges, diffs, conflicts, history |
 | api (FastAPI) | **Ours** | Domain logic, CR workflow, validation orchestration, authz checks, read models |
-| workers | **Ours** | Pointer resolution, capture, link checking, status recompute, importers |
+| workers | **Ours** | Trusted-source resolution and change detection, status recompute, importers |
+| link-checker | **Ours**, small | Checks that links are alive; no route to internal services (design 04 §3.9) |
 | web (React SPA) | **Ours** (on vis-timeline, MapLibre, Cytoscape.js) | UI |
 | transparency-signer | Ours, small | Signs and publishes `main` heads |
 
@@ -217,13 +221,13 @@ Internet ─▶ [CDN/DDoS shield]* ─▶ Caddy (TLS, header hygiene, CSRF gate,
 - TB1. Internet ↔ Caddy. Everything is untrusted. Caddy rewrites forwarding headers and drops any inbound `X-Auth-Request-*`, `X-Forwarded-User`, `X-Forwarded-Email` and `Authorization` toward the app (except on `/auth/*` to Keycloak).
 - TB2. Caddy/oauth2-proxy ↔ api. The api listens only on the `internal` docker network. Identity headers are accepted only on this hop.
 - TB3. api ↔ data stores. Each store has its own credentials, least-privilege grants, and no published ports.
-- TB4. workers ↔ external sources. Egress is allowlisted per adapter. Fetched content is untrusted (parsers sandboxed, size and time limits).
+- TB4. workers ↔ external addresses. The content fetcher reaches trusted-source hosts only; their content is still untrusted (parsers sandboxed, size and time limits). The link checker reaches public addresses that contributors chose, reads no content and has no route to internal services (design 04 §3.9).
 
 ### 5.4 Request flows
 - **Anonymous read** (planned). Browser → Caddy → api `GET /api/public/...` → Dolt `main` (or a cached read model) → response, cacheable.
 - **Login.** Browser → `/oauth2/start` → Keycloak `/auth/...` (passkey/password+TOTP) → callback → oauth2-proxy sets the `__Host-` cookie, session in Valkey → redirect to the app.
 - **Authenticated write.** Browser `POST /api/cr/...` with `X-Requested-With` and a matching `Origin` → Caddy method gate → oauth2-proxy validates the session (refreshing if needed) → api with `X-Auth-Request-User` → OpenFGA check → Dolt branch write → audit log.
-- **Pointer resolve.** The browser requests `GET /api/pointer/{id}/resolve` → api enqueues or reads the TTL cache → the resolver adapter fetches live from the source → returns the excerpt or page link plus a verification result. Nothing is persisted except the verification outcome (hash match yes/no, timestamp).
+- **Pointer resolve (trusted source).** The browser requests `GET /api/pointer/{id}/resolve` → api enqueues or reads the TTL cache → the source's adapter fetches live → returns the excerpt or page link plus a verification result. Nothing is persisted except the verification outcome (hash match yes/no, timestamp). For other sources the response is the link and locator.
 
 ### 5.5 Technology choices (summary; reasons in the ADRs)
 Python 3.13 + FastAPI + Starlette ≥1.1.0, SQLAlchemy Core over the MySQL protocol to Dolt, Pydantic v2 schemas; Keycloak 26.6.x; oauth2-proxy (latest patched 7.15.x+); OpenFGA ≥1.18; Valkey 9; Postgres 17; Caddy 2.11+; Vite + React + TypeScript; vis-timeline, MapLibre GL, Cytoscape.js; pytest, Playwright; Trivy; restic; minisign or Sigstore (OD-9) for log signing.
@@ -243,7 +247,7 @@ EDTF strings (e.g. `1999-03-12`, `1999-03`, `1999-21` for spring, `1999~` for ap
 
 ### 6.4 Evidence status (computed)
 For an event or relationship X:
-1. If X has a premise or a support pointer that is **broken** (source rejected, item withdrawn, pointer unresolvable after grace), status = **broken** (overrides everything else).
+1. If X has a premise or a support pointer that is **broken** (source rejected, item withdrawn, pointer unresolvable after grace, or a cited trusted-source passage changed and not yet re-validated; a dead or flagged link outside the list does not break anything until a reviewer acts), status = **broken** (overrides everything else).
 2. Else if X has ≥1 *contradicts* link from an approved item, status = **contested** (shown alongside the positive status).
 3. Else if X has ≥2 *corroborates* links whose items are **provenance-independent** (no shared `derived_from` ancestor, different originating source), status = **corroborated**.
 4. Else if X has ≥1 *corroborates* link, status = **documented**.
@@ -264,12 +268,12 @@ For an event or relationship X:
 ### 7.1 HTTP API (v1, JSON; outline, full OpenAPI generated by FastAPI)
 Public (no auth; planned, the current edge requires authentication for all `/api/*`): `GET /api/public/entities/{id}`, `/entities?q=`, `/events/{id}`, `/timelines/{id}?rev=`, `/catalog/items/{id}`, `/catalog/items/{id}/usage`, `/objects/{id}/history`, `/pointer/{id}/resolve`, `/transparency/heads`.
 
-Authenticated: `GET /api/me`; `POST /api/cr` (open a CR = branch); `PUT/POST/DELETE /api/cr/{id}/objects/...` (staged edits); `POST /api/cr/{id}/submit`; `POST /api/cr/{id}/reviews`; `POST /api/cr/{id}/merge`; `POST /api/catalog/proposals`; `POST /api/catalog/items/{id}/reviews`; `POST /api/forks`; `POST /api/scopes/{id}/lock`; `POST /api/talk/{scope}/posts`; `POST /api/reports` (abuse/privacy report).
+Authenticated: `GET /api/me`; `POST /api/cr` (open a CR = branch); `PUT/POST/DELETE /api/cr/{id}/objects/...` (staged edits); `POST /api/cr/{id}/submit`; `POST /api/cr/{id}/reviews`; `POST /api/cr/{id}/merge`; `POST /api/catalog/proposals`; `POST /api/catalog/items/{id}/reviews`; `POST /api/catalog/items/{id}/flags`; `POST /api/flags/{id}/resolve`; `POST /api/forks`; `POST /api/scopes/{id}/lock`; `POST /api/talk/{scope}/posts`; `POST /api/reports` (abuse/privacy report).
 
 Conventions: every mutating call requires `X-Requested-With: corroborate` and a same-origin `Origin`; optimistic concurrency through `If-Match` on object revisions; idempotency keys on creates; RFC 9457 problem+json errors.
 
 ### 7.2 Source adapters
-One adapter per source type implements `key()`, `locate(pointer)`, `fetch(version)`, `extract_text()` (optional), `verify(pointer, version) -> {ok, changed, missing}`, and declares its rate policy. v1 adapters: DOJ (page-level), CourtListener (`plain_text`), EDGAR, Wayback (news), generic URL (page-level only). See `02-evidence-pointers.md`.
+Adapters for trusted-source hosts (DOJ, EDGAR, other `.gov`) read content: each implements `key()`, `locate(pointer)`, `fetch(version)`, `extract_text()`, `verify(pointer, version) -> {ok, changed, missing}`, and declares its rate policy. CourtListener (while unlisted), registries outside `.gov`, Wayback and generic URLs are link formats: `key()` and `locate(pointer)` only, with no network access. See `02-evidence-pointers.md`.
 
 ---
 
@@ -298,7 +302,8 @@ One adapter per source type implements `key()`, `locate(pointer)`, `fetch(versio
 - Property tests for merge and conflict handling on Dolt branches.
 - Security tests in CI: the spoofed identity header through the public edge MUST fail; CSRF without the header or Origin MUST fail; IDOR checks per endpoint (OpenFGA denials); session fixation and logout-everywhere.
 - End-to-end (Playwright): register → verify email (Mailpit) → login → open CR → add event with pointer → review by a second user → merge → public view shows it.
-- Adapter contract tests against recorded fixtures (no live calls in CI). A live canary job runs nightly.
+- Adapter and link-format contract tests against recorded fixtures (no live calls in CI). A live canary job for the fetching adapters runs nightly.
+- Tests for the trusted-list matching rules, that no content is read for a URL outside the list, change detection and re-validation, and address-guard tests for the fetcher and link checker.
 - Pre-launch: an external pen test (OD-11), plus ZAP baseline in CI.
 
 ---
@@ -308,7 +313,7 @@ One adapter per source type implements `key()`, `locate(pointer)`, `fetch(versio
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | **M0 Bones** (in progress 2026-12-18) | Compose stack: Caddy, Keycloak, oauth2-proxy, Valkey, FastAPI `/api/me`, SPA placeholder, Mailpit | Login, logout and spoofed-header test pass; maintainer review |
-| **M1 Catalog + pointers** | Dolt, schema v1, DOJ metadata importer, CourtListener + EDGAR + Wayback adapters, catalog proposal and review, OpenFGA model v1 | An item can be proposed, captured, reviewed and resolved live |
+| **M1 Catalog + pointers** | Dolt, schema v1, DOJ metadata importer, DOJ and EDGAR adapters, trusted-source list and change detection, link formats (CourtListener, non-`.gov` registries, Wayback), link rules and guarded liveness check, catalog proposal and review, flags, OpenFGA model v1 | An item can be proposed, reviewed and flagged; a trusted-source pointer resolves live (DOJ where OD-13 permits) and a changed passage returns it to review |
 | **M2 Graph read** | Entities, events, relationships, statements; computed status; timeline swimlanes; cross-verification view | Seeded test graph renders; status rules covered by tests |
 | **M3 Contribution workflow** | CR branches, validation CI, review routing, merge, conflict UI, history, talk pages, locks | Two-user E2E merge; lock enforcement |
 | **M4 Layers + forks** | Map, graph view, forks, fork-to-main CR, entity merge/split | Fork round-trip E2E |
@@ -325,18 +330,19 @@ One adapter per source type implements `key()`, `locate(pointer)`, `fetch(versio
 | R1 | Defamation exposure from user-authored text | M | H | Neutrality rules, review gate, statement/event separation, takedown process, legal review before launch (OD-8) |
 | R2 | Victim identification via user text or via a source that DOJ later redacts | M | H | Catalog and graph review check for it; a pointer to a withdrawn item auto-breaks; fast takedown path |
 | R3 | DOJ URL churn or re-uploads break pointers | H | M | EFTA ID as the key; hash pinning; link checker; "source changed" UI |
-| R4 | CourtListener rate limits block live display | H | M | OD-5: server-side TTL cache, per-deployment token, prefetch at review time |
+| R4 | CourtListener rate limits block live display, if it is listed (OD-24) | M | M | OD-5: server-side TTL cache, per-deployment token, prefetch at review time |
 | R5 | Targeted DDoS and harassment of maintainers | H | M | CDN shield; CrowdSec; operational security for the maintainer |
 | R6 | Brigading of reviews and edit wars | M | M | Reviewer eligibility thresholds, locks, forks as a release valve, audit log |
 | R7 | Poisoned or forged evidence (fake "court filing" sites) | M | H | Catalog provenance review, `derived_from` lineage, source rejection with impact analysis |
 | R8 | Off-the-shelf component CVE | H | H | Pinning, scanning, minimal enabled features, rapid patch runbook |
 | R9 | Operator capture (one admin rewrites history) | L | H | Transparency log; takedowns published; two-person rule for rewrites (proposed) |
 | R10 | Dolt maturity or performance at scale | M | M | Read models; benchmark in M1 (millions of rows); exit plan = Postgres + temporal tables + an app-level branch model |
+| R12 | A page outside the trusted list changes after approval, or a trusted site is altered before the first read, and nothing detects it | H | M | Flags and re-review (FR-9), liveness check, reviewer approval of the exact version, earlier archive copies for comparison |
 
 ---
 
 ## 13. Open decisions
-Tracked in `OPEN-DECISIONS.md` (OD-1 … OD-22). Each entry names the milestone that cannot finish without it.
+Tracked in `OPEN-DECISIONS.md` (OD-1 … OD-24). Each entry names the milestone that cannot finish without it.
 
 ## 14. Traceability (initial requirements → design)
 
@@ -344,9 +350,9 @@ Each initial requirement theme maps to the design elements that address it.
 
 | Requirement | Design |
 |---|---|
-| Silos | Source adapters for external records (§7.2), catalog (FR-1..8) |
+| Silos | Source adapters and link formats for external records (§7.2), catalog (FR-1..9) |
 | Lost work | Permanent IDs, CRs, history, permalinks to a revision (FR-17, FR-28) |
 | Rigid wiki | Event-centric temporal graph, swimlanes crossing (FR-10..15) |
-| Receipts first | Statement + stance support links, cross-verification view (FR-16), status (§6.4) |
+| Receipts first | Statement + stance support links, cross-verification view (FR-16), status (§6.4), flags (FR-9) |
 | Forkable timelines | Forks (FR-27), saved timelines (FR-17) |
 | Guardrails | FR-11 support required, pointers (ADR-0001/0002), review (FR-20..25). Community upvotes are replaced by structural status and review (D4/D5, OD-2) |
