@@ -8,6 +8,7 @@ packs="${SEMGREP_RULES:-p/python p/typescript p/react p/secrets p/owasp-top-ten 
 rules=(--config .semgrep/ai-patterns.yml); for r in $packs; do rules+=(--config "$r"); done
 targets=(); for t in api/app api/Dockerfile web/src web/Dockerfile docker-compose*.yml; do [[ -e $t ]] && targets+=("$t"); done
 docker run --rm -v "$ROOT:/src:ro" -w /src "$SEMGREP_IMG" semgrep scan "${rules[@]}" --json --quiet --metrics=off \
-  --exclude node_modules --exclude dist "${targets[@]}" > "$OUT/semgrep.json" || true
-[[ -s "$OUT/semgrep.json" ]] || { echo "semgrep produced no output" >&2; exit 2; }
+  --exclude node_modules --exclude dist "${targets[@]}" > "$OUT/semgrep.json" || rc=$?
+# semgrep: 0 ran (1 with findings); 2+ is a fatal error, e.g. a rule pack that did not load
+[[ ${rc:-0} -le 1 && -s "$OUT/semgrep.json" ]] || { echo "semgrep failed (rc=${rc:-0})" >&2; head -c 2000 "$OUT/semgrep.json" >&2; exit 2; }
 summarize semgrep "$OUT/semgrep.json" "semgrep (api/app, web/src, compose, Dockerfiles)"

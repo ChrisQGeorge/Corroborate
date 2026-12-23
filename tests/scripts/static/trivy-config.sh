@@ -11,5 +11,8 @@ cp api/Dockerfile "$scan/api/"; cp web/Dockerfile "$scan/web/"; cp docker-compos
 rc=0
 docker run --rm -v "$scan:/src:ro" -v "$ROOT/.trivyignore:/.trivyignore:ro" -v "$OUT/trivy-cache:/root/.cache" \
   "$TRIVY_IMG" config --quiet --format json --ignorefile /.trivyignore --severity LOW,MEDIUM,HIGH,CRITICAL /src > "$OUT/trivy-config.json" || { echo "trivy config failed" >&2; exit 2; }
-summarize trivy "$OUT/trivy-config.json" "Trivy config (Dockerfiles + compose)" || rc=1
+# both Dockerfiles must appear in the report, or nothing was checked
+python3 -I -c 'import json,sys; t={r.get("Target") for r in json.load(open(sys.argv[1])).get("Results") or []}; sys.exit(0 if {"api/Dockerfile","web/Dockerfile"} <= t else 1)' "$OUT/trivy-config.json" \
+  || { echo "trivy config did not scan the Dockerfiles" >&2; exit 2; }
+summarize trivy "$OUT/trivy-config.json" "Trivy config (Dockerfiles + compose)" || rc=$?
 exit $rc

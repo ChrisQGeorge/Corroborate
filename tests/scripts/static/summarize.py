@@ -12,11 +12,21 @@ def bump(pkg, fixed, ecosystem):
         return f"Bump `{pkg}` to >= {fixed}" + (" (edit requirements.in, recompile requirements.txt)" if ecosystem == "pip" else " (npm install %s@%s, commit the lockfile)" % (pkg, fixed) if ecosystem == "npm" else "")
     return f"No fixed release known: pin away from `{pkg}`, mitigate at the edge (Caddy/oauth2-proxy), or accept with a dated .trivyignore entry (reason + expiry)"
 
+# A report of the wrong shape (an error object, a truncated or empty document) must never read as "no findings".
+def need(cond, what):
+    if not cond:
+        raise ValueError(what)
+
+def listed(d, key):
+    need(isinstance(d, dict) and "error" not in d and isinstance(d.get(key), list), f"no `{key}` list: not a scan report")
+    return d[key]
+
 def load(p):
     with open(p) as f:
         return json.load(f)
 
 def trivy(d):
+    need(isinstance(d, dict) and "SchemaVersion" in d, "not a trivy report")
     out = []
     for r in d.get("Results") or []:
         for v in r.get("Vulnerabilities") or []:
@@ -31,7 +41,7 @@ def trivy(d):
 
 def osv(d):
     out = []
-    for res in d.get("results") or []:
+    for res in listed(d, "results"):
         src = res.get("source", {}).get("path", "")
         for pk in res.get("packages") or []:
             p = pk["package"]
@@ -57,7 +67,10 @@ def osv(d):
 
 def pip_audit(d):
     out = []
-    for dep in d.get("dependencies") or []:
+    deps = listed(d, "dependencies")
+    need(deps, "no dependency was audited")
+    for dep in deps:
+        need("skip_reason" not in dep, f"not audited: {dep.get('name')}: {dep.get('skip_reason')}")
         for v in dep.get("vulns") or []:
             fx = ",".join(v.get("fix_versions") or [])
             # pip-audit carries no severity: treat every advisory as HIGH (conservative) unless an alias says otherwise
@@ -66,7 +79,10 @@ def pip_audit(d):
 
 def npm_audit(d):
     out = []
-    for name, v in (d.get("vulnerabilities") or {}).items():
+    need(isinstance(d, dict) and "error" not in d and isinstance(d.get("vulnerabilities"), dict), "not an npm audit report")
+    total = ((d.get("metadata") or {}).get("dependencies") or {}).get("total")
+    need(isinstance(total, int) and total > 0, "no dependency was audited")
+    for name, v in d["vulnerabilities"].items():
         fx = v.get("fixAvailable")
         fixed = ""
         act = ""
@@ -82,22 +98,34 @@ def npm_audit(d):
     return out
 
 def hadolint(d):
+    need(isinstance(d, list), "not a hadolint report")
     lvl = {"error": "HIGH", "warning": "MEDIUM", "info": "LOW", "style": "LOW"}
-    return [(x["code"], lvl.get(x.get("level"), "LOW"), f"{x['file']}:{x['line']}", "-", "-", f"{x['message']} (https://github.com/hadolint/hadolint/wiki/{x['code']})") for x in d or []]
+    return [(x["code"], lvl.get(x.get("level"), "LOW"), f"{x['file']}:{x['line']}", "-", "-", f"{x['message']} (https://github.com/hadolint/hadolint/wiki/{x['code']})") for x in d]
 
 def gitleaks(d):
+    need(isinstance(d, list) and all(isinstance(x, dict) and x.get("RuleID") for x in d), "not a gitleaks report")
     return [(x.get("RuleID", ""), "CRITICAL", f"{x.get('File')}:{x.get('StartLine')} @ {str(x.get('Commit',''))[:8]}", "-", "-",
-             "Rotate the credential first, then remove it from history; if it is a clearly fake example add it to .gitleaks.toml allowlist with a comment") for x in d or []]
+             "Rotate the credential first, then remove it from history; if it is a clearly fake example add it to .gitleaks.toml allowlist with a comment") for x in d]
 
 def sast(d, key):
     out = []
     if key == "semgrep":
-        for r in d.get("results", []):
+        results = listed(d, "results")
+        need(isinstance(d.get("errors"), list) and (d.get("paths") or {}).get("scanned"), "semgrep scanned nothing")
+        fatal = [x for x in d["errors"] if x.get("level") != "warn"]
+        need(not fatal, f"semgrep reported {len(fatal)} error(s): {str(fatal[:1])[:200]}")
+        for r in results:
             e = r.get("extra", {})
             fixv = e.get("fix") or ""
             out.append((r["check_id"].split(".")[-1], {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}.get(e.get("severity"), "LOW"), f"{r['path']}:{r['start']['line']}", "-", "-", (e.get("message", "")[:160]) + (f" Autofix: {fixv}" if fixv else "")))
     else:
-        for r in d.get("results", []):
+        results = listed(d, "results")
+        if key == "bandit":
+            need(d.get("errors") == [], f"bandit could not check every file: {str(d.get('errors'))[:200]}")
+            need(((d.get("metrics") or {}).get("_totals") or {}).get("loc", 0) > 0, "bandit scanned no code")
+        else:
+            need(key in ("ruff", "mypy", "eslint"), f"unknown tool {key}")
+        for r in results:
             out.append((r["test_id"] + " " + r["test_name"], sev(r.get("issue_severity")), f"{r['filename']}:{r['line_number']}", "-", "-", r["issue_text"][:160] + f" ({r.get('more_info','')})"))
     return out
 
@@ -106,12 +134,12 @@ def main():
     a = ap.parse_args()
     try:
         d = load(a.json)
+        t = a.tool
+        parse = {"trivy": trivy, "osv": osv, "pip-audit": pip_audit, "npm-audit": npm_audit, "hadolint": hadolint, "gitleaks": gitleaks}.get(t) or (lambda x: sast(x, t))
+        rows = parse(d)
+        th = ORDER[a.fail_on.upper()]
     except Exception as e:
-        print(f"### {a.title}\n\n**ERROR**: could not read `{a.json}`: {e}"); return 2
-    t = a.tool
-    rows = {"trivy": trivy, "osv": osv, "pip-audit": pip_audit, "npm-audit": npm_audit, "hadolint": hadolint, "gitleaks": gitleaks}.get(t) or (lambda x: sast(x, t))
-    rows = rows(d)
-    th = ORDER[a.fail_on.upper()]
+        print(f"### {a.title}\n\n**ERROR**: could not use `{a.json}`: {type(e).__name__}: {e}"); return 2
     rows.sort(key=lambda r: -ORDER.get(r[1], 0))
     bad = [r for r in rows if ORDER.get(r[1], 0) >= th]
     print(f"### {a.title}: {len(rows)} finding(s), {len(bad)} at or above {a.fail_on.upper()}\n")

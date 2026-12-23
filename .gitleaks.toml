@@ -33,3 +33,16 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''(^|/)tests/scripts/static/README\.md$''']
 regexes = ['''typescript-eslint recommended-type-checked''']
+
+[[allowlists]]
+description = "false positive: public oauth2-proxy image tag in a Markdown image table, three old commits"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+commits = [
+  "4b6a8db992edd90764434b90f90aa5aae2f5bbdf",
+  "aa50094c25a9c82b0512a38daa7955009171a8ab",
+  "152f82c74b03cec99f381d8aec27aeeca03babe1",
+]
+paths = ['''\.md$''']
+regexes = ['''auth2-proxy:v[0-9]+\.[0-9]+\.[0-9]+-alpine''']

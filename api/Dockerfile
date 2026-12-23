@@ -13,8 +13,9 @@ FROM base AS test
 COPY --from=tests api/requirements-test.txt ./
 RUN pip install -r requirements-test.txt
 COPY --from=tests . ./tests
-# tests/config/ needs repo files (caddy/, keycloak/, oauth2-proxy) that are not in this image; it runs via tests/scripts/static/pytest-guards.sh
-RUN python -m pytest -q -c tests/api/pytest.ini --ignore=tests/config tests
+# tests/config/ and tests/scripts/ need repo files (caddy/, keycloak/, Dockerfiles) that are not in this image. tests/config
+# runs via tests/scripts/static/pytest-guards.sh.
+RUN python -m pytest -q -c tests/api/pytest.ini --ignore=tests/config --ignore=tests/scripts tests
 
 FROM base AS runtime
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin api

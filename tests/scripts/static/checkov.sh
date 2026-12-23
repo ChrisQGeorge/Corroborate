@@ -29,7 +29,14 @@ docker run --rm -v "$ROOT:/src:ro" -v "$OUT/checkov:/out" "$CHECKOV_IMG" --confi
 [[ -f "$OUT/checkov/results_json.json" ]] || { echo "checkov produced no results" >&2; cat "$OUT/checkov/stdout.txt" >&2; exit 2; }
 python3 -I - "$OUT/checkov/results_json.json" <<'PY'
 import json, sys
-d = json.load(open(sys.argv[1])); d = d if isinstance(d, list) else [d]
+try:
+    d = json.load(open(sys.argv[1])); d = d if isinstance(d, list) else [d]
+    ran = sum(r["summary"]["passed"] + r["summary"]["failed"] for r in d if "results" in r)
+    broken = sum(r["summary"]["parsing_errors"] for r in d if "results" in r)
+except Exception as e:
+    print(f"checkov report unreadable: {type(e).__name__}", file=sys.stderr); sys.exit(2)
+if not ran or broken:
+    print(f"checkov ran {ran} checks with {broken} parsing errors: not a complete scan", file=sys.stderr); sys.exit(2)
 fails = [(r["check_type"], c) for r in d for c in r.get("results", {}).get("failed_checks", [])]
 passed = sum(r.get("summary", {}).get("passed", 0) for r in d)
 print(f"### checkov: {passed} passed, {len(fails)} failed\n")

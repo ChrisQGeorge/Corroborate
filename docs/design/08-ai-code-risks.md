@@ -84,7 +84,7 @@ OWASP guidance used throughout: [OWASP LLM Top 10](https://genai.owasp.org/llm-t
 | Id | Implemented | Difference from plan / planned |
 |---|---|---|
 | AIR-01 | `deps-exist.sh` (`deps_exist.py`, offline unit tests); FAIL on 404 / git-url / bad allow-list entry. **Mutation-proved** | New-package age threshold is 90 days (plan said 30) and is WARN; typosquat distance is WARN; not restricted to the diff vs main |
-| AIR-02 | gitleaks (existing) + semgrep `air-02-secret-default` + pytest `test_air_02_*` | No custom gitleaks rules for `client_secret`/`cookie_secret` literals; covered by pytest `test_air_13_no_literal_secrets_in_cfg` and realm placeholder test instead |
+| AIR-02 | gitleaks (history of the checked-out commit, default rules only) + semgrep `air-02-secret-default` + pytest `test_air_02_*` | No custom gitleaks rules for `client_secret`/`cookie_secret` literals; covered by pytest `test_air_13_no_literal_secrets_in_cfg` and realm placeholder test instead |
 | AIR-03 | ruff S501/S504, semgrep packs, pytest `test_air_03_*` (Caddy + oauth2-proxy) | No custom semgrep rule `air-03-*` (the pytest pair replaces it) |
 | AIR-04 | semgrep `air-04-cors-wildcard`, `air-04-fetch-credentials-wildcard`, pytest `test_air_04_*`. **Mutation-proved (semgrep)** | none |
 | AIR-05, 07, 08 | ruff S/B/BLE/TRY, bandit, semgrep packs; ruff and mypy now clean | none |
@@ -119,7 +119,7 @@ Each section is self-contained. "Stack" says where it could show up here; "Caugh
 ### AIR-02 Hardcoded secrets
 - **Source:** [GitGuardian 2025](https://www.gitguardian.com/state-of-secrets-sprawl-report-2025)
 - **Stack:** `.env` examples, compose `environment:` blocks, `oauth2-proxy.cfg` (which says no secrets live there), realm JSON (`secret` fields, SMTP password), test fixtures, `caddy-root-ca.crt` neighbours.
-- **Caught by:** gitleaks (already in `run-all.sh` with `.gitleaks.toml`). Add custom gitleaks rules for `client_secret`/`cookie_secret` literals in `oauth2-proxy.cfg` and a non-`${...}` `secret` in `keycloak/realm-corroborate.json`. Off-the-shelf covers the rest.
+- **Caught by:** gitleaks (already in `run-all.sh` with `.gitleaks.toml`). `gitleaks.sh` scans the history of the checked-out commit, so a value removed in a later commit is still found; uncommitted files and other branches are not scanned, inline `gitleaks:allow` comments are honoured, and detection is limited to the default rules (a secret that matches none passes). A failed or empty scan exits 2; `test_scan_gates.py` plants a token to check that it is found. Not built: custom gitleaks rules for `client_secret`/`cookie_secret` literals in `oauth2-proxy.cfg` and a non-`${...}` `secret` in `keycloak/realm-corroborate.json`. Off-the-shelf covers the rest.
 
 ### AIR-03 TLS verification disabled
 - **Source:** [CWE-295](https://cwe.mitre.org/data/definitions/295.html)
