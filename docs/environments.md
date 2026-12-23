@@ -27,6 +27,13 @@ environment they are run against.
 - staging/prod: `cp .env.prod.example .env.prod` (fill `PUBLIC_HOST`, `PUBLIC_HOSTPORT`, `ACME_EMAIL`, `KC_SMTP_*`),
   `scripts/init-secrets.sh --files prod`, put the relay password in `secrets/prod/smtp_password`. See `secrets/README.md`.
 
+- every environment, after the first start: `scripts/harden-master-realm.sh` (dev) or
+  `ENV_FILE=.env.prod COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml scripts/harden-master-realm.sh`, then log
+  in to the console at once to enrol the second factor. See
+  [`implementation-notes.md`](implementation-notes.md#admin-console-and-master-realm).
+- an existing checkout: run `scripts/init-secrets.sh` (or `--files <env>`) again before `up`; it adds the
+  `kc_seed_client_secret` secret.
+
 ## API settings (`api/app/config.py`)
 `Settings` is the only code that reads the environment. `APP_ENV` = dev|staging|prod (unset = dev). In staging/prod
 nothing defaults: `ALLOWED_HOSTS` missing/empty fails boot (`APP_ENV=prod: missing required setting(s) ALLOWED_HOSTS ...`),

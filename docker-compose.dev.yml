@@ -10,6 +10,7 @@ secrets:
   # .env stays the single source for dev; scripts/init-secrets.sh mirrors these values into secrets/dev/ (gitignored)
   # because compose cannot mount `environment:` secrets into read_only services.
   kc_admin_password: {file: ./secrets/dev/kc_admin_password}
+  kc_seed_client_secret: {file: ./secrets/dev/kc_seed_client_secret}
   kc_db_password: {file: ./secrets/dev/kc_db_password}
   valkey_password: {file: ./secrets/dev/valkey_password}
   oauth2_proxy_client_secret: {file: ./secrets/dev/oauth2_proxy_client_secret}
@@ -26,6 +27,7 @@ services:
       HSTS_VALUE: ${HSTS_VALUE:-max-age=86400}
     ports:
       - "${PUBLIC_PORT}:${PUBLIC_PORT}"
+      - "127.0.0.1:${KC_OPS_PORT:-8180}:8081"   # operator listener; the bind address is literal on purpose
     volumes:
       - ./caddy/dev:/etc/caddy/env:ro
 

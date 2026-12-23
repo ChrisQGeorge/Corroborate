@@ -11,8 +11,13 @@ KC=/opt/keycloak/bin/kcadm.sh
 REALM=corroborate
 CFG=/tmp/kcadm.config      # inside the container, tmpfs-less but throwaway; removed at the end
 kc() { "${COMPOSE[@]}" exec -T keycloak "$KC" "$@" --config "$CFG"; }
-"${COMPOSE[@]}" exec -T -e P="$KC_ADMIN_PASSWORD" keycloak sh -c \
-  "$KC config credentials --config $CFG --server http://localhost:8080/auth --realm master --user '${KC_ADMIN:-kcadmin}' --password \"\$P\"" >/dev/null
+# The seed client exists once scripts/harden-master-realm.sh has run; a fresh stack has only the bootstrap password.
+# Both secrets are read inside the container.
+login() { "${COMPOSE[@]}" exec -T keycloak sh -c "$1" sh "$CFG" "${2:-}" >/dev/null 2>&1; }
+BASE="exec $KC config credentials --config \"\$1\" --server http://localhost:8080/auth --realm master"
+login "KC_CLI_CLIENT_SECRET=\"\$(cat /run/secrets/kc_seed_client_secret)\" $BASE --client corroborate-seed" ||
+  login "KC_CLI_PASSWORD=\"\$(cat /run/secrets/kc_admin_password)\" $BASE --user \"\$2\"" "${KC_ADMIN:-kcadmin}" ||
+  { echo "FAIL: neither the seed client nor the bootstrap admin can authenticate" >&2; exit 1; }
 EMAIL="${TEST_USER}@corroborate.test"
 uid="$(kc get users -r "$REALM" -q "username=$TEST_USER" -q exact=true --fields id --format csv --noquotes | head -1 || true)"
 if [ -z "$uid" ]; then
@@ -23,7 +28,9 @@ if [ -z "$uid" ]; then
 else
   echo "exists $TEST_USER"
 fi
-"${COMPOSE[@]}" exec -T -e PW="$TEST_USER_PASSWORD" keycloak sh -c \
-  "$KC set-password -r $REALM --userid '$uid' --new-password \"\$PW\" --config $CFG"
+# The password goes over stdin, not as a process argument.
+pw="${TEST_USER_PASSWORD//\\/\\\\}"; pw="${pw//\"/\\\"}"
+printf '{"type":"password","temporary":false,"value":"%s"}' "$pw" |
+  kc update "users/$uid/reset-password" -r "$REALM" -n -f -
 "${COMPOSE[@]}" exec -T keycloak rm -f "$CFG"
 echo "test user ready: $TEST_USER / <TEST_USER_PASSWORD in $ENV_FILE> (email verified, no required actions)"

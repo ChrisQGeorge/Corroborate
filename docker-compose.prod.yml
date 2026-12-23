@@ -8,6 +8,7 @@ name: corroborate-prod
 
 secrets:
   kc_admin_password: {file: ./secrets/prod/kc_admin_password}
+  kc_seed_client_secret: {file: ./secrets/prod/kc_seed_client_secret}
   kc_db_password: {file: ./secrets/prod/kc_db_password}
   valkey_password: {file: ./secrets/prod/valkey_password}
   oauth2_proxy_client_secret: {file: ./secrets/prod/oauth2_proxy_client_secret}
@@ -25,6 +26,7 @@ services:
     ports:
       # PUBLIC_PORT must be 443 here: ACME's TLS-ALPN-01 challenge is answered on 443.
       - "${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_PORT}:${PUBLIC_PORT}"
+      - "127.0.0.1:${KC_OPS_PORT:-8180}:8081"   # operator listener; the bind address is literal on purpose
     volumes:
       - ./caddy/acme:/etc/caddy/env:ro
 

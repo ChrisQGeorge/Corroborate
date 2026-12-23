@@ -11,7 +11,7 @@ import re
 
 import pytest
 
-from conftest import DEPLOYED, dials, gap, request_deletes, uncond
+from conftest import DEPLOYED, dials, gap, request_deletes, uncond, walk
 
 # Every client-supplied identity / proxy header the edge must delete before anything is forwarded (AIR-12).
 MUST_STRIP = {
@@ -23,6 +23,25 @@ MUST_STRIP = {
 }
 ALLOWED_COPY = {"x-auth-request-user", "x-auth-request-email"}  # the only identity headers that may reach the api
 APP_ONLY = [{"not": [{"path": ["/auth", "/auth/*"]}]}]  # the one allowed matcher on app headers (Keycloak sends its own)
+
+
+OPS_LISTEN = [":8081"]  # the operator listener (published on the docker host's loopback only)
+PUBLIC_AUTH_PATHS = ["/auth/realms/corroborate/*", "/auth/resources/*", "/auth/robots.txt"]
+UNCLEAN = r"^[^?]*(%|;|\\|//|/\.\.?(/|\?|$))"
+
+
+@pytest.fixture
+def server(caddy):
+    """The public server (replaces the conftest fixture: there is a second, operator server)."""
+    public = [s for s in caddy["apps"]["http"]["servers"].values() if s["listen"] != OPS_LISTEN]
+    assert len(public) == 1, "expected exactly one public HTTP server"
+    return public[0]
+
+
+@pytest.fixture
+def ops_server(caddy):
+    (ops,) = [s for s in caddy["apps"]["http"]["servers"].values() if s["listen"] == OPS_LISTEN]
+    return ops
 
 
 def site_route(server):
@@ -180,15 +199,60 @@ def test_air_15_oauth2_proxy_not_exposed_beyond_oauth2_prefix(handlers):
             assert paths == ["/oauth2/*"], f"oauth2-proxy exposed on {paths}"
 
 
-@gap("Planned hardening: restrict the Keycloak admin and master-realm paths at the edge (Caddyfile section 4)", "2027-01-31")
-def test_air_15_keycloak_admin_console_and_master_realm_not_public(handlers):
-    kc = [(h, m) for h, _, m in handlers if h.get("handler") == "reverse_proxy" and any(d.startswith("keycloak:") for d in dials(h))]
-    assert kc
-    # a safe config blocks these paths (a respond 403/404 or a remote_ip restriction) BEFORE the keycloak proxy
-    blocked = [(h, m) for h, _, m in handlers if h.get("handler") == "static_response" and h.get("status_code") in (403, 404)
-               and any(p.startswith(("/auth/admin", "/auth/realms/master")) for x in m for p in x.get("path", []))]
-    assert {p for h, m in blocked for x in m for p in x.get("path", [])} >= {"/auth/admin*", "/auth/realms/master*"} or \
-        any("remote_ip" in json.dumps(m) for _, m in kc)
+def keycloak_proxies(handlers):
+    return [(h, pre, m) for h, pre, m in handlers
+            if h.get("handler") == "reverse_proxy" and any(d.startswith("keycloak:") for d in dials(h))]
+
+
+def test_air_15_keycloak_public_paths_are_an_allow_list(handlers):
+    (proxy,) = keycloak_proxies(handlers)
+    _, _, chain = proxy
+    assert [x for x in chain if "path" in x][-1]["path"] == ["/auth/*"]
+    before = []
+    for h, _, m in handlers:
+        if h is proxy[0]:
+            break
+        if h.get("handler") == "static_response" and h.get("status_code") == 404 and m[:len(chain)] == chain:
+            before.append(m[len(chain)])
+    assert {"not": [{"path": PUBLIC_AUTH_PATHS}]} in before, "no allow-list in front of the public Keycloak proxy"
+    assert {"path": ["/auth/realms/corroborate/clients-registrations*"]} in before
+    raw = [m["vars_regexp"]["{http.request.orig_uri}"]["pattern"] for m in before if "vars_regexp" in m]
+    assert raw == [UNCLEAN], "the raw request target is not checked"
+
+
+@pytest.mark.parametrize("target", ["/auth/a%61", "/auth/a;b", "/auth/a\\b", "/auth//a", "/auth/./a", "/auth/../a",
+                                    "/auth/a/..", "/auth/a/.?q"])
+def test_air_15_unclean_pattern_matches(target):
+    assert re.search(UNCLEAN, target)
+
+
+@pytest.mark.parametrize("target", ["/auth/realms/corroborate/account/", "/auth/resources/x/a.min.js",
+                                    "/auth/realms/corroborate/.well-known/openid-configuration",
+                                    "/auth/realms/corroborate/protocol/openid-connect/auth?redirect_uri=https%3A%2F%2Fx/.."])
+def test_air_15_unclean_pattern_spares_normal_targets(target):
+    assert not re.search(UNCLEAN, target)
+
+
+def test_air_15_auth_lookalikes_do_not_reach_the_spa(handlers):
+    (web,) = [(h, m) for h, _, m in handlers
+              if h.get("handler") == "reverse_proxy" and any(d.startswith("web:") for d in dials(h))]
+    assert any(h.get("handler") == "static_response" and h.get("status_code") == 404
+               and any("path_regexp" in x for x in m) for h, _, m in handlers), "no /auth look-alike refusal"
+
+
+def test_operator_listener_serves_only_keycloak_behind_host_and_source_pins(ops_server):
+    ops = list(walk(ops_server["routes"]))
+    proxies = [(h, pre) for h, pre, _ in ops if h.get("handler") == "reverse_proxy"]
+    assert [dials(h) for h, _ in proxies] == [["keycloak:8080"]]
+    missing = MUST_STRIP - request_deletes(proxies[0][1])
+    assert not missing, f"client headers not stripped: {sorted(missing)}"
+    refused = {}
+    for h, _, m in ops:
+        if h.get("handler") == "static_response":
+            refused[h["status_code"]] = m[-1]
+    assert refused[421] == {"not": [{"host": ["localhost", "127.0.0.1"]}]}
+    assert list(refused[403]["not"][0]) == ["remote_ip"]
+    assert refused[404] == {"not": [{"path": ["/auth/*"]}]}
 
 
 def test_air_15_keycloak_management_port_and_metrics_health_not_public(handlers):
@@ -241,7 +305,8 @@ def test_air_04_no_cors_headers_at_all(caddy):
 
 def test_https_only_no_cleartext_listener_or_redirect_present(env, caddy, server):
     """Single HTTPS port by design (auto_https disable_redirects, no :80). Either a cleartext listener redirects, or none exists."""
-    listens = {x.rsplit(":", 1)[-1] for s in caddy["apps"]["http"]["servers"].values() for x in s["listen"]}
+    listens = {x.rsplit(":", 1)[-1] for s in caddy["apps"]["http"]["servers"].values() for x in s["listen"]
+               if s["listen"] != OPS_LISTEN}
     assert "80" not in listens, "a :80 listener exists; it must redirect to https (add a test) or be removed"
     if env in DEPLOYED:
         assert listens == {"443"}, f"deployed envs must serve only :443 (ACME TLS-ALPN-01), got {listens}"
@@ -253,18 +318,6 @@ def test_air_15_request_body_size_limit(handlers):
     limits = [h for h, _, _ in handlers if h.get("handler") == "request_body" and h.get("max_size")]
     assert limits, "no request_body max_size anywhere"
     assert all(h["max_size"] <= 10 * 1024 * 1024 for h in limits)
-
-
-@gap("Planned fix: the `/auth` -> `/auth/` redirect in the Caddyfile does not adapt to the intended permanent redirect", "2027-01-31")
-def test_air_15_redirects_are_real_redirects(handlers):
-    seen = 0
-    for h, _, m in handlers:
-        loc = h.get("headers", {}).get("Location") if h.get("handler") == "static_response" else None
-        if loc:
-            seen += 1
-            assert h["status_code"] in (301, 302, 303, 307, 308)
-            assert loc[0].startswith(("/", "https://")), f"Location is {loc[0]!r}"
-    assert seen, "expected at least one redirect (/auth -> /auth/)"
 
 
 def test_no_log_credentials_or_header_capture(caddy):

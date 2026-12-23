@@ -71,6 +71,13 @@ def test_only_the_edge_publishes_ports(env, cfg):
     assert {s for s, spec in cfg["services"].items() if spec.get("ports")} == PUBLISHERS[env]
 
 
+def test_operator_listener_is_published_on_the_loopback_address_only(cfg):
+    ports = [p for p in cfg["services"]["caddy"]["ports"] if p["target"] == 8081]
+    assert [p.get("host_ip") for p in ports] == ["127.0.0.1"]
+    assert not [s for s, spec in cfg["services"].items() for p in spec.get("ports") or []
+                if s != "caddy" and p["target"] == 8081]
+
+
 def test_no_service_bypasses_the_networks(cfg):
     found = [f"{s}: {k}" for s, spec in cfg["services"].items()
              for k in ("network_mode", "extra_hosts", "links", "external_links") if spec.get(k)]

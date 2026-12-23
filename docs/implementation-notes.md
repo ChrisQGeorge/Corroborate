@@ -49,6 +49,42 @@ stored `id_token` (`backend_logout_url`), so the SPA does not need to build a Ke
 - `trusted_proxy_ips` only states who may supply `X-Forwarded-For`. `trusted_ips` and skip-auth settings must never
   be added, because they bypass authentication.
 
+## Admin console and master realm
+
+The public listener serves Keycloak by allow-list: `/auth/realms/corroborate/`, `/auth/resources/` and
+`/auth/robots.txt`, without client registration. It refuses any request target under `/auth` that contains
+percent-encoding, `;`, a backslash, `//` or a dot segment, because Keycloak reads these differently from the edge's path
+matcher.
+
+The admin console, admin API and `master` realm are served by a second listener (plain HTTP, port 8081 in the edge
+container), which every overlay publishes on the docker host's `127.0.0.1` only (`KC_OPS_PORT`, default 8180). The
+listener accepts the host names `localhost` and `127.0.0.1` and connections from the gateway of the `edge` network, so
+other containers are refused.
+
+- Local: `http://localhost:8180/auth/admin/`.
+- Remote: `ssh -L 8180:127.0.0.1:8180 <host>`, then the same URL. The local port must equal `KC_OPS_PORT`.
+- Docker Engine 28 or later is required: older releases let hosts on the same network segment reach ports published on
+  loopback.
+
+`scripts/harden-master-realm.sh` sets up the `master` realm, which the realm import does not cover: temporary lockout
+after 5 failures, login and admin events kept 7 days, a required second factor (security key if the account has one,
+otherwise a one-time code enrolled at first login), no password grant, and a `corroborate-seed` service account limited
+to user management in the application realm and read access to settings. Run it after the first start; until then the
+console is not usable over the operator listener. Run it again any time, or with `--check`; drift is reported with a
+recovery procedure that needs Keycloak stopped.
+
+The console's first login enrols the second factor, so whoever logs in first chooses it: log in directly after running
+the script. A session opened before the script ran stays valid until it expires.
+
+### Retiring the bootstrap admin
+
+1. In the console, create a personal user in `master`, assign the realm role `admin` and set a password.
+2. Log in as that user and enrol the second factor.
+3. Delete `kcadmin` (the value of `KC_ADMIN`).
+
+The bootstrap variables have no effect once the `master` realm exists. The scripts keep working: they use
+`corroborate-seed`.
+
 ## Keycloak
 
 - `--features-disabled` lists unused features, including ones that are on by default. An unknown name stops the server
@@ -62,7 +98,7 @@ stored `id_token` (`backend_logout_url`), so the SPA does not need to build a Ke
   carried over; from 26.8 login failures are stored in the database.
 - 26.8 requires a successful STARTTLS upgrade when `KC_SMTP_STARTTLS` is true: a relay without STARTTLS gets no mail.
 - Direct access grants are off for the application client. The master realm keeps Keycloak's default `admin-cli`
-  grant, which the administrative scripts use.
+  grant until `scripts/harden-master-realm.sh` turns it off.
 - No identity providers are configured and `identity-brokering-api` is disabled. The `manage-account-links` role has
   not been removed per user.
 - The passkey feature is on and the default browser flow is not customised. Registration is through the

@@ -55,6 +55,15 @@ services:
       PUBLIC_HOSTPORT: ${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT (host, plus :port unless 443) in the env file}
       HSTS_VALUE: ${HSTS_VALUE:?set HSTS_VALUE in the env file}
     # ports + /etc/caddy/env (tls/ACME snippets) come from the environment overlay.
+    # OPS_SOURCE: see the operator listener in the Caddyfile. Only `edge` is not internal, so it owns the default route.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        OPS_SOURCE="$$(ip -4 route | awk '/^default/ {print $$3; exit}')"
+        export OPS_SOURCE="$${OPS_SOURCE:-127.0.0.1}"
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -103,6 +112,7 @@ services:
       - --db-url=jdbc:postgresql://keycloak-db:5432/keycloak
       - --db-username=keycloak
       - --hostname=https://${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT}/auth
+      - --hostname-admin=http://localhost:${KC_OPS_PORT:-8180}/auth   # operator listener (loopback only)
       - --http-relative-path=/auth
       - --http-enabled=true            # plain HTTP on internal networks only; TLS terminates at Caddy
       - --proxy-headers=xforwarded     # only caddy and oauth2-proxy share a network with this port (auth_net)
@@ -125,7 +135,7 @@ services:
         export KC_SMTP_PASSWORD="$$(cat /run/secrets/smtp_password 2>/dev/null || true)"
         exec /opt/keycloak/bin/kc.sh "$$@"
       - kc
-    secrets: [kc_admin_password, kc_db_password, oauth2_proxy_client_secret]
+    secrets: [kc_admin_password, kc_db_password, oauth2_proxy_client_secret, kc_seed_client_secret]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN:-kcadmin}
       # Realm import substitution (keycloak/realm-corroborate.json). SMTP_* are set by the overlay.

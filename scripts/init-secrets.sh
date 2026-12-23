@@ -20,6 +20,7 @@ if [ "${1:-}" = "--files" ]; then
     printf '%s' "$2" > "$d/$1"; chmod 444 "$d/$1"; echo "wrote $d/$1"
   }
   put kc_admin_password "$(rnd 24)"
+  put kc_seed_client_secret "$(rnd 32)"
   put kc_db_password "$(rnd 24)"
   put valkey_password "$(rnd 24)"
   put oauth2_proxy_client_secret "$(rnd 32)"
@@ -41,6 +42,7 @@ setv() { # key generator-output
 }
 setv KC_ADMIN_PASSWORD "$(rnd 24)"
 setv KC_DB_PASSWORD "$(rnd 24)"
+setv KC_SEED_CLIENT_SECRET "$(rnd 32)"
 setv VALKEY_PASSWORD "$(rnd 24)"
 setv OAUTH2_PROXY_CLIENT_SECRET "$(rnd 32)"
 # oauth2-proxy needs a cookie secret of exactly 16/24/32 bytes: 32 lowercase hex chars = 32 raw ASCII bytes (128 bits of entropy), no decoding ambiguity.
@@ -53,7 +55,7 @@ for kv in PUBLIC_HOSTPORT=corroborate.test:8443 HSTS_VALUE=max-age=86400; do
 done
 # mirror into secrets/dev/ (what docker-compose.dev.yml mounts); .env stays the source of truth, so this always syncs
 mkdir -p secrets/dev; chmod 700 secrets/dev
-for k in KC_ADMIN_PASSWORD KC_DB_PASSWORD VALKEY_PASSWORD OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET; do
+for k in KC_ADMIN_PASSWORD KC_SEED_CLIENT_SECRET KC_DB_PASSWORD VALKEY_PASSWORD OAUTH2_PROXY_CLIENT_SECRET OAUTH2_PROXY_COOKIE_SECRET; do
   f="secrets/dev/$(echo "$k" | tr 'A-Z' 'a-z')"
   [ ! -e "$f" ] || chmod 600 "$f"
   grep -E "^$k=" .env | head -1 | cut -d= -f2- | tr -d '\n' > "$f"; chmod 444 "$f"

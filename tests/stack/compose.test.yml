@@ -5,3 +5,4 @@ services:
   caddy:
     ports: !override
       - "${STACK_BIND:?set by stacklib.py}:${PUBLIC_PORT}:${PUBLIC_PORT}"
+      - "127.0.0.1:${KC_OPS_PORT:?set by stacklib.py}:8081"
