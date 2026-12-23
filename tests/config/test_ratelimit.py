@@ -81,3 +81,7 @@ def test_relaxed_copy_differs_only_in_the_numbers():
     relaxed = (ROOT / "tests/stack/relaxed-ratelimit.conf").read_text()
     assert shape(relaxed) == shape(CONF)
     assert set(re.findall(r"rate=(\w+/\w);", relaxed)) == {"1000r/s"}
+
+
+def test_a_limited_request_says_what_to_do():
+    assert re.search(r'location @limited \{[^}]*Retry-After[^}]*return 429 "Too many requests\.', CONF)

@@ -231,7 +231,7 @@ def main(argv):
             if kind == "seed":
                 print(RECOVERY, file=sys.stderr)
             return 1
-        print("already hardened" if kind == "seed" or check_only else "master realm hardened")
+        print("already hardened" if kind == "seed" or check_only else "master realm hardened. Sign in to the admin console now to enrol the second factor")
         if delete_ops:
             current = client(kc, os.environ["KC_OPS_CLIENT_ID"])
             kc.run("delete", f"clients/{current['id']}")

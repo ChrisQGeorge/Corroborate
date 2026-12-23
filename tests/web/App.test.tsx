@@ -66,7 +66,7 @@ describe("app page (/app)", () => {
     render(<App />);
     expect(await screen.findByTestId("sessions-link")).toHaveAttribute(
       "href",
-      "/auth/realms/corroborate/account/account-security/device-activity",
+      `/auth/realms/corroborate/account/account-security/device-activity?referrer=corroborate-web&referrer_uri=${encodeURIComponent(window.location.origin + "/app")}`,
     );
   });
 

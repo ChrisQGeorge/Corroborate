@@ -73,3 +73,7 @@ def test_mail_names_no_field_beyond_the_allowed_ones():
 
 def test_master_hardening_keeps_the_event_log_listener():
     assert '"eventsListeners": ["jboss-logging"]' in (ROOT / "scripts/harden-master-realm.py").read_text()
+
+
+def test_mail_says_when_and_where_to_look():
+    assert ".StartsAt" in TEMPLATE and "docs/runbooks/incident-response.md" in TEMPLATE

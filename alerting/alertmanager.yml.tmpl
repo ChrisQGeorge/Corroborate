@@ -24,6 +24,7 @@ receivers:
           alert: {{ .Labels.alertname }}
           count: {{ .Annotations.count }}
           window: {{ .Annotations.window }}
+          since: {{ .StartsAt.UTC.Format "2006-01-02 15:04:05 UTC" }}
           realm: {{ .Labels.realmName }}
           userId: {{ .Labels.userId }}
           ipAddress: {{ .Labels.ipAddress }}
@@ -34,3 +35,4 @@ receivers:
           Check the target in the admin console: the event does not name the role. The realm and userId are those of
           the administrator who acted.
           {{- end }}
+          Next steps: docs/runbooks/incident-response.md
