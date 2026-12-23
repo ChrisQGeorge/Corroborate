@@ -14,7 +14,7 @@
 # Overlays add: mail_net and mail_ui (dev, mailpit), egress and alert_egress (staging/prod, keycloak and alertmanager to
 # the SMTP relay).
 # The membership is pinned by tests/config/test_compose_networks.py; a new service or network is added there too.
-# Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18 (keycloak: 2026-12-22),
+# Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18 (keycloak, valkey: 2026-12-22),
 # see docs/design/06-operations.md §9.
 
 name: corroborate
@@ -198,7 +198,7 @@ services:
 
   valkey:
     <<: *hardened
-    image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     user: "999:999"
     read_only: true
     tmpfs: ["/tmp"]

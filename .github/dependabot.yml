@@ -1,0 +1,37 @@
+# Update pull requests for dependencies, base image digests and pinned actions. Dependabot reads this file from the
+# default branch, so it has no effect before it is merged there.
+# Not covered: the scanner image pins in tests/scripts/static/lib.sh and the test client images named in test files.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories: ["/api", "/web", "/keycloak", "/tests/live/accounts/browser"]
+    target-branch: dev
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    ignore:
+      # A new runtime line is a deliberate upgrade, not a routine update.
+      - {dependency-name: python, update-types: ["version-update:semver-major", "version-update:semver-minor"]}
+      - {dependency-name: node, update-types: ["version-update:semver-major"]}
+  - package-ecosystem: docker-compose
+    directory: "/"
+    target-branch: dev
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    ignore:
+      # A PostgreSQL major version changes the data directory layout (docs/design/06-operations.md §9).
+      - {dependency-name: postgres, update-types: ["version-update:semver-major"]}
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: dev
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+  - package-ecosystem: pip
+    directories: ["/api", "/tests/api", "/tests/config", "/tests/stack"]
+    target-branch: dev
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+  - package-ecosystem: npm
+    directories: ["/web", "/web/lint"]
+    target-branch: dev
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
