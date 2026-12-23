@@ -38,6 +38,13 @@ One architecture decision record per decision, each with status and date.
 | [ADR-0013](adr/0013-local-fork-client.md) | Local fork client ("Corroborate Local") with automatic upstream proposals |
 | [ADR-0014](adr/0014-trusted-source-content.md) | Read source content only from trusted sources |
 
+## Security and operations
+
+- [Security policy](../SECURITY.md): how to report a vulnerability.
+- [Incident response](runbooks/incident-response.md)
+- [Secret rotation](runbooks/secret-rotation.md)
+- [Release signing](runbooks/release-signing.md)
+
 ## Working with the code
 
 - [Testing](testing.md): how to run the tests.

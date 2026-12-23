@@ -153,7 +153,7 @@ Rows tagged Proposed are not yet agreed.
 
 | ID | Category | Requirement |
 |---|---|---|
-| NFR-1 | Security | OWASP ASVS 4.0 Level 2 as the target baseline for the web app. Level 3 controls for authentication and session management. |
+| NFR-1 | Security | OWASP ASVS 5.0 Level 2 as the target baseline for the web app. Level 3 controls for authentication and session management. |
 | NFR-2 | Security | No credential, token or session secret ever reaches browser JavaScript. Sessions are opaque HttpOnly `__Host-` cookies. |
 | NFR-3 | Security | Every inbound request is stripped of client-supplied forwarding and identity headers at the edge. Identity headers are trusted only on the internal hop. |
 | NFR-4 | Security | All components pinned to versions free of known critical or high CVEs at release. An automated CVE scan (Trivy/Grype) runs in CI and weekly on deployed images. |
@@ -217,7 +217,7 @@ Internet ─▶ [CDN/DDoS shield]* ─▶ Caddy (TLS, header hygiene, CSRF gate,
 
 ### 5.3 Trust boundaries
 - TB1. Internet ↔ Caddy. Everything is untrusted. Caddy rewrites forwarding headers and drops any inbound `X-Auth-Request-*`, `X-Forwarded-User`, `X-Forwarded-Email` and `Authorization` toward the app (except on `/auth/*` to Keycloak).
-- TB2. Caddy/oauth2-proxy ↔ api. The api listens only on the `internal` docker network. Identity headers are accepted only on this hop.
+- TB2. Caddy/oauth2-proxy ↔ api. Only the edge shares a docker network with the api. Identity headers are accepted only on this hop.
 - TB3. api ↔ data stores. Each store has its own credentials, least-privilege grants, and no published ports.
 - TB4. fetching worker ↔ external addresses. One background worker fetches listed sources, pings other links and sends the archive request to the fixed host archive.org. It is the only application component with outbound network access; the api has none. Every request goes through one guarded function. Content from trusted-source hosts is still untrusted (parsers sandboxed, size and time limits); a ping reads no content (design 04 §3.9).
 
@@ -228,7 +228,7 @@ Internet ─▶ [CDN/DDoS shield]* ─▶ Caddy (TLS, header hygiene, CSRF gate,
 - **Pointer resolve (trusted source).** The browser requests `GET /api/pointer/{id}/resolve` → api enqueues or reads the TTL cache → the fetching worker runs the source's adapter, which fetches live → the api returns the excerpt or page link plus a verification result. Nothing is persisted except the verification outcome (hash match yes/no, timestamp). For other sources the response is the link and locator.
 
 ### 5.5 Technology choices (summary; reasons in the ADRs)
-Python 3.13 + FastAPI + Starlette ≥1.1.0, SQLAlchemy Core over the MySQL protocol to Dolt, Pydantic v2 schemas; Keycloak 26.6.x; oauth2-proxy (latest patched 7.15.x+); OpenFGA ≥1.18; Valkey 9; Postgres 17; Caddy 2.11+; Vite + React + TypeScript; vis-timeline, MapLibre GL, Cytoscape.js; pytest, Playwright; Trivy; restic; minisign or Sigstore (OD-9) for log signing.
+Python 3.13 + FastAPI + Starlette ≥1.1.0, SQLAlchemy Core over the MySQL protocol to Dolt, Pydantic v2 schemas; Keycloak 26.8.x; oauth2-proxy (latest patched 7.15.x+); OpenFGA ≥1.18; Valkey 9; Postgres 17; Caddy 2.11+; Vite + React + TypeScript; vis-timeline, MapLibre GL, Cytoscape.js; pytest, Playwright; Trivy; restic; minisign or Sigstore (OD-9) for log signing.
 
 ---
 

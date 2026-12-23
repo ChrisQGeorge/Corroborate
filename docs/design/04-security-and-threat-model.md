@@ -13,7 +13,7 @@ This document defines the security architecture and threat model of Corroborate.
 
 The design addresses NFR-1 to NFR-7 of the SDD:
 
-- NFR-1: OWASP ASVS 4.0 Level 2 as the web application baseline, with Level 3 controls for authentication and session management.
+- NFR-1: OWASP ASVS 5.0 Level 2 as the web application baseline, with Level 3 controls for authentication and session management.
 - NFR-2: no credential, token or session secret reaches browser JavaScript.
 - NFR-3: client-supplied forwarding and identity headers are stripped at the edge; identity headers are trusted only on the internal hop.
 - NFR-4: components are pinned to versions free of known critical or high CVEs at release, with automated CVE scanning.
@@ -38,29 +38,36 @@ Trolls and brigades; motivated parties wanting content removed or inserted; doxx
 ## 3. Controls by layer
 
 ### 3.1 Edge (Caddy)
-- TLS 1.2+/1.3 only; HSTS with preload; automatic certificates.
+- TLS 1.2+/1.3 only; HSTS; automatic certificates. HSTS preload is a later decision and is not set.
 - **Header hygiene, the lesson of 2026's CVEs:** Starlette BadHost (CVE-2026-48710), the oauth2-proxy X-Forwarded-Uri bypasses (CVE-2026-40575, -76835, and the User-Agent health-check bypass -34457), and Zitadel host-header reset poisoning (-135175) each trusted a client-written header. Caddy therefore: answers only configured hostnames (unknown Host → 421/close); removes every inbound `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `X-Auth-Request-*` and `X-Forwarded-User/Email`, then sets its own; never forwards client `Authorization` to the api.
 - **Auth decided by routing, not by skip rules**: public read paths go to the api directly and carry no identity; write and account paths go through oauth2-proxy. oauth2-proxy has no `skip_auth_*` configuration at all.
 - **CSRF gate**: `POST/PUT/PATCH/DELETE` on `/api/*` require `X-Requested-With: corroborate` AND `Origin` equal to the site origin; else 403. Together with SameSite=Lax this blocks cross-site form and fetch writes.
-- Security headers: CSP `default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'` (tile and map hosts added explicitly); `X-Content-Type-Options: nosniff`; `Referrer-Policy: strict-origin-when-cross-origin`; `Permissions-Policy` minimal; COOP/CORP same-origin.
+- Security headers: CSP `default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'` (tile and map hosts added explicitly; an explicit `object-src 'none'` is planned, and `default-src` covers objects until then); `X-Content-Type-Options: nosniff`; `Referrer-Policy: strict-origin-when-cross-origin`; `Permissions-Policy` minimal; COOP/CORP same-origin.
+- **Administration is not public.** The public listener serves `/auth` by allow-list (the application realm and static resources) and refuses encoded or non-canonical targets. The admin console, admin API and `master` realm are on a second listener published on the host's loopback address only.
+- **Limits.** Login, registration, credential reset, `/oauth2` and `/api` requests are rate limited per client address by a separate `ratelimit` service; if it is down those paths fail closed. Request bodies are limited to 1 MB and headers to 64 KB, and slow requests are cut off. Values are in the [implementation notes](../implementation-notes.md#rate-limits-size-limits-and-client-addresses).
 - Phase M5: Coraza WAF with OWASP CRS (paranoia level 2, tuned); CrowdSec bouncer; CDN or DDoS shield in front (trade-off: a third party sees traffic; R5).
 
 ### 3.2 Identity (Keycloak)
-- Version pinned to a patched 26.6.x+. Disabled: Authorization Services/UMA (CVE-2026-9800), SAML (-2603, -2092), direct access grants/ROPC (-9792), token exchange (-9704), JWT authorization grant preview (-1486, -1609), identity-provider linking (no social login in v1). In the target design the admin console is reachable only from the internal network or a VPN; that restriction is planned (see the end of this document).
-- Required actions: verify email; configure a passkey (recommended) or OTP. Password policy: length ≥12, checked against a breached-password list (Keycloak password blacklist policy). Brute-force detection: permanent lockout off, temporary lockout with backoff.
-- No phone or SMS attributes in the user profile (the declarative user profile restricts attributes to username, email and pseudonym).
+- Version pinned by digest (26.8.4), built locally with a breached-password list and a small account-event extension. Disabled: Authorization Services/UMA (CVE-2026-9800), SAML (-2603, -2092), direct access grants/ROPC (-9792), token exchange (-9704), JWT authorization grant preview (-1486, -1609), identity-provider linking (no social login in v1). The admin console is reachable only through the loopback operator listener (§3.1).
+- Registration verifies the email address before a password is set. Password policy: length ≥12, not the username or address, not on a pinned breached-password list. Brute-force detection: temporary lockout with backoff after 5 failures; permanent lockout off.
+- Second factor: a passkey or one-time code is optional for ordinary accounts. Accounts with `moderator` or `admin` sign in by passkey only, enforced at sign-in (not per request). The `master` realm requires a second factor once `scripts/harden-master-realm.sh` has run.
+- No phone or SMS attributes in the user profile (the declarative user profile restricts attributes to username, email and an optional pseudonym, plus one administrator-only field).
+- Recovery and account changes: a reset link lasts 5 minutes, works once, and is retired by a password change or a newer request. A password change or reset ends the account's other sessions. Sensitive changes ask for the password again when the last sign-in is older than 5 minutes. A new email address is confirmed first, and the old address is told.
+- Events: login events are kept 7 days; admin events are kept without expiry.
 - Tokens: access 5 min; SSO idle 30 min, SSO max 10 h; Remember Me idle 30 d, max 90 d; refresh token rotation on, max reuse 0 (a reused refresh token revokes the session).
+- The realm file is applied only when the realm does not exist yet; an existing database does not receive later changes.
 
 ### 3.3 Sessions (oauth2-proxy + Valkey), the BFF
-- Code flow with PKCE (S256) and state/nonce, handled by oauth2-proxy.
+- Code flow with PKCE (S256) and state, handled by oauth2-proxy. ID token `nonce` verification is left at the proxy default (off).
 - Cookie `__Host-corroborate_session` (the current configuration names it `__Host-corroborate`): Secure, HttpOnly, SameSite=Lax, Path=/, no Domain. The value is a session ticket; tokens live in Valkey, encrypted with `cookie_secret`.
 - Valkey: no published port; password and ACL; `protected-mode yes`; persistence on for the session DB, so restarts don't log everyone out.
-- Logout: oauth2-proxy `/oauth2/sign_out` with `rd=` set to the Keycloak end-session endpoint (`id_token_hint`), clearing both sessions. "Log out everywhere" = Keycloak user-session revocation + Valkey purge for that `sub`.
+- Logout: oauth2-proxy `/oauth2/sign_out` with `rd=` set to the Keycloak end-session endpoint (`id_token_hint`), clearing both sessions. "Log out everywhere" is "Sign out all devices" in the Keycloak account console: it ends every Keycloak session, and oauth2-proxy drops its own sessions at the next refresh, at most 4 minutes later. The api holds no session code (ADR-0010), so it is not immediate. No limit is set on parallel sessions.
 - The browser never sees an access, refresh or ID token.
 
 ### 3.4 Application (FastAPI)
-- Listens only on the `internal` network; `TrustedHostMiddleware` with the internal hostnames; Starlette ≥1.1.0.
-- Identity: a single dependency reads `X-Auth-Request-User` (and email for display only). If the header is missing on a protected route → 401. The api trusts it because the network admits only oauth2-proxy; a CI test proves that a spoofed header through the public edge is ignored.
+- Shares a network only with the edge (`api_net`), with no route out; `TrustedHostMiddleware` with the internal hostnames; Starlette ≥1.1.0.
+- Identity: a single dependency reads `X-Auth-Request-User`, which carries the Keycloak `sub`; username and email are display only. A protected route answers 401 unless exactly one such header holds a canonical UUID. The api trusts it because only the edge can reach it over the network; processes on the docker host are outside that boundary. The edge suite checks that a spoofed header through the public edge is ignored.
+- Every route declares its access rule and has a row in the role table (`tests/api/access_matrix.py`). The declaration does not enforce anything by itself.
 - Authorisation: every mutating endpoint and privileged read calls OpenFGA `Check` (`05-authorization-model.md`). Deny by default. No role logic hand-coded in handlers beyond calling `require(relation, object)`.
 - Input: Pydantic strict models; length caps; EDTF validated by a parser; URLs validated as http or https. Source content is read only from trusted-source hosts (§3.9).
 - Output: JSON only; the SPA renders text as text (no `dangerouslySetInnerHTML`); Markdown in talk pages rendered with a sanitiser and a strict allowlist.
@@ -72,11 +79,15 @@ Trolls and brigades; motivated parties wanting content removed or inserted; doxx
 ### 3.6 Data stores
 Dolt, Postgres (×2) and Valkey: unique credentials per service; least-privilege SQL users (the api's Dolt user cannot `DOLT_RESET --hard`, cannot push or alter remotes; branch-protection logic is enforced by the api and audited); no published ports; encrypted backups.
 
+Built today: a manual, encrypted backup and tested restore of the Keycloak database ([06 §3](06-operations.md)). The other stores do not exist or are not backed up.
+
+Container networks are split one per link ([implementation notes](../implementation-notes.md#networks)); traffic between containers is not encrypted.
+
 ### 3.7 Frontend
 Static Vite + React build, no server-side rendering. Next.js is rejected because React Server Components had a year of critical bugs: React2Shell (CVE-2025-55182/-66478), then DoS CVE-2026-23864 and -23869, the May 2026 batch including -23870, and the typed-array RCE CVE-2026-126187. A static SPA has no server-side component attack surface. Dependencies locked; `npm audit` and Trivy in CI; Subresource Integrity on built assets.
 
 ### 3.8 Supply chain and runtime
-Images pinned by tag (+digest in production); Trivy scan in CI and weekly; containers `read_only: true` where possible, `no-new-privileges`, `cap_drop: [ALL]`, non-root users; secrets via SOPS-encrypted files (production) or a gitignored `.env` (dev); Renovate for update PRs.
+Images pinned by tag (+digest in production); Trivy scan in CI and weekly; containers `read_only: true` where possible, `no-new-privileges`, `cap_drop: [ALL]`, non-root users; secrets via SOPS-encrypted files (production, planned) or a gitignored `.env` (dev); Dependabot for update PRs (configured, active once on the default branch). A signing and SBOM workflow exists and has never run (OD-17).
 
 ### 3.9 Contributed links and outbound requests (ADR-0014)
 **Trusted-source list.** Content is fetched only from listed hosts; the list starts with `.gov` and CourtListener (`www.courtlistener.com`), and other hosts are added one at a time [Accepted]. For every other URL nothing is read, parsed, excerpted or stored. Rules for the list [Proposed]:
@@ -113,7 +124,7 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 
 | Boundary | Threat | Control |
 |---|---|---|
-| TB1 | Spoofing identity via injected headers | Edge strips identity and forwarding headers; api only on internal net; CI spoof test |
+| TB1 | Spoofing identity via injected headers | Edge strips identity and forwarding headers; only the edge shares a network with the api; spoof tests |
 | TB1 | CSRF on writes | SameSite=Lax + required custom header + Origin check |
 | TB1 | DoS | CDN shield, CrowdSec, rate limits, cacheable reads, degraded static mode |
 | TB2 | Elevation via a missed authz check | OpenFGA deny-by-default helper; endpoint test matrix (each role × each endpoint) |
@@ -150,15 +161,19 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 6. ZAP baseline scan; Trivy (fail on critical/high with a fix available).
 7. A URL outside the trusted list causes no content read; look-alike hosts and redirects off the list are refused; the shared outbound function refuses non-public addresses and no other code path makes outbound requests; a changed cited passage is never re-pinned automatically.
 8. A flag cannot be resolved by the account that raised it or by the item's author.
+9. Administration paths are refused at the public edge; limits answer 429 or 413; each service reaches only its own links.
+10. Account behaviour on a live instance: lockout, identical sign-in and reset responses, reset links, session end, passkey rule, and alert mail.
+
+Which gates run in continuous integration is described in [testing](../testing.md#continuous-integration).
 
 ## Not production ready: planned hardening
 
 This document describes the target design. The following are planned and are not yet in place; some gates in §6 depend on them.
 
-- Application-layer controls: OpenFGA-backed authorisation, the fetching worker with its guarded outbound function, link checks and trusted-source fetching with change detection (§3.9), evidence flags and link rules, per-account and per-IP rate limits, and "log out everywhere", together with the OpenFGA and Dolt services they rely on (§3.3 to §3.6, §3.9). No code that fetches a contributed URL exists yet.
-- Edge protections: web application firewall, CrowdSec, rate limiting and a DDoS shield (§3.1).
-- Network restriction of the identity provider's administration interface (§3.2).
-- Automated base image and digest updates (§3.8).
+- Application-layer controls: OpenFGA-backed authorisation and roles in the api, the fetching worker with its guarded outbound function, link checks and trusted-source fetching with change detection (§3.9), evidence flags and link rules, and per-account rate limits, together with the OpenFGA and Dolt services they rely on (§3.4 to §3.6, §3.9). No code that fetches a contributed URL exists yet.
+- Edge protections: web application firewall, CrowdSec and a DDoS shield (§3.1).
+- Immediate sign-out everywhere, an operator procedure for ending all sessions, and notices to users about suspicious sign-ins.
+- Backup scheduling, retention and an off-site copy; a secret store; signed images with an SBOM; a staging or production boot.
 
 ## Open issues
 
