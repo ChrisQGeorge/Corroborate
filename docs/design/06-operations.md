@@ -35,6 +35,24 @@ Production never runs on a residential network (R5): that would expose the opera
 ## 4. Monitoring
 Health checks on every container; uptime probe on public reads; alerting on: auth error spikes, 5xx rate, OpenFGA latency, resolver queue depth, items awaiting re-validation, link check dead and unknown rates, open evidence flags, disk usage, certificate expiry, backup age >26 h. Logs: structured JSON, no request bodies, IPs truncated after 7 days (NFR-5).
 
+Of the above, only the account alerts below exist. The rest of this section is design.
+
+### 4.1 Account alerts
+
+Keycloak sends its account and admin events over syslog to VictoriaLogs (kept 7 days); vmalert evaluates `alerting/rules.yml` every 30 seconds; Alertmanager mails `ALERT_EMAIL_TO` (Mailpit in development).
+
+| Alert | Fires on | Window |
+|---|---|---|
+| `LoginFailuresAccount` | 5 failed logins of one account (`ALERT_FAIL_ACCOUNT`) | 10 min |
+| `LoginFailuresIP` | 20 failed logins from one address (`ALERT_FAIL_IP`) | 10 min |
+| `LoginFailuresGlobal` | 50 failed logins in total (`ALERT_FAIL_GLOBAL`) | 10 min |
+| `LoginLockout` | a temporary or permanent brute-force lockout | 2 min |
+| `PrivilegedGrant` | any role mapping or group membership added through the server, or a composite role changed | 2 min |
+| `MasterRealmLogin` | a sign-in to `master`, including by the operator scripts | 2 min |
+| `AuditConfigChanged` | a change to event settings or realm settings | 2 min |
+
+A mail holds the alert name, count, window, realm, account id, address and resource path. It holds no username, password, token or session id. A grant alert does not name the role. An alert that keeps firing is repeated every 4 hours.
+
 ## 5. Transparency log (NFR-7)
 After each merge to `main`: append `{seq, prev_entry_hash, dolt_commit, parent_commit, merged_at, cr_id, kind: merge|import|takedown, reason_category?}`, sign it (minisign key held offline-ish; or Sigstore/Rekor, OD-9), and publish to a public append-only mirror (e.g. a separate public git repo with one commit per entry, plus `/api/public/transparency/heads`). Anyone can monitor for a missing or reordered entry.
 
@@ -63,6 +81,9 @@ Third-party images in the Compose files are pinned as `tag@digest`; the digests 
 | caddy | `caddy:2.11.9-alpine` | |
 | keycloak-db | `postgres:17.12-alpine3.25` | 18.x exists; 17 is kept because 18 changes the data-directory layout |
 | mailpit (development only) | `axllent/mailpit:v1.35.1` | |
+| victorialogs | `victoriametrics/victoria-logs:v1.56.0` | Login-failure alerts (§4.1); one log source covers the signals that Keycloak's metrics cannot (per account, per address, role grants) |
+| vmalert | `victoriametrics/vmalert:v1.159.0` | Evaluates the alert rules |
+| alertmanager | `prom/alertmanager:v0.35.1` | Groups alerts and sends the mail |
 
 ## Open issues
 

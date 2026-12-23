@@ -10,7 +10,9 @@
 # published ports), so a service reaches only what it shares a network with:
 #   web_net caddy-web      api_net caddy-api      auth_net caddy, oauth2-proxy, keycloak
 #   db_net keycloak-keycloak-db      session_net oauth2-proxy-valkey      limit_net caddy-ratelimit
-# Overlays add: mail_net and mail_ui (dev, mailpit), egress (staging/prod, keycloak to the SMTP relay).
+#   logs_net keycloak-victorialogs   alerting_net victorialogs-vmalert-alertmanager
+# Overlays add: mail_net and mail_ui (dev, mailpit), egress and alert_egress (staging/prod, keycloak and alertmanager to
+# the SMTP relay).
 # The membership is pinned by tests/config/test_compose_networks.py; a new service or network is added there too.
 # Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18 (keycloak: 2026-12-22),
 # see docs/design/06-operations.md §9.
@@ -36,6 +38,10 @@ networks:
     internal: true
   limit_net:
     internal: true
+  logs_net:
+    internal: true
+  alerting_net:
+    internal: true
 
 # Secret SOURCES (environment: or file:) are defined by each overlay; services only name them here.
 volumes:
@@ -43,6 +49,7 @@ volumes:
   caddy_config: {}
   keycloak_db: {}
   valkey_data: {}
+  victorialogs_data: {}
 
 services:
   caddy:
@@ -136,6 +143,17 @@ services:
       - --http-enabled=true            # plain HTTP on internal networks only; TLS terminates at Caddy
       - --proxy-headers=xforwarded     # only caddy and oauth2-proxy share a network with this port (auth_net)
       - --health-enabled=true
+      # Every account and admin event goes to the log store that the alert rules read (alerting/rules.yml). Successes are
+      # logged at debug by default. Octet framing keeps a line break inside a message from starting a new record.
+      - --spi-events-listener--jboss-logging--success-level=info
+      - --log=console,syslog
+      - --log-syslog-endpoint=victorialogs:1514
+      - --log-syslog-protocol=tcp
+      - --log-syslog-type=rfc5424
+      - --log-syslog-counting-framing=true
+      - "--log-syslog-format=[%c] %s%e"
+      - --log-syslog-max-length=8k
+      - --log-syslog-async=true
       # The built-in mail listener reports credential changes only; by default it would also mail on every failed login.
       - --spi-events-listener--email--include-events=update_credential,remove_credential
       # Features off = the 2026 CVE surface (Authorization Services/UMA, JWT grant, token exchange, device/CIBA, scripts ...)
@@ -167,7 +185,7 @@ services:
       KC_SSL_REQUIRED: ${KC_SSL_REQUIRED:-external}
     volumes:
       - ./keycloak/realm-corroborate.json:/opt/keycloak/data/import/realm-corroborate.json:ro
-    networks: [auth_net, db_net]
+    networks: [auth_net, db_net, logs_net]
     healthcheck:
       # image has no curl: bash /dev/tcp against the management port (9000, health lives under the relative path)
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": \"UP\"' <&3"]
@@ -248,6 +266,65 @@ services:
     tmpfs: ["/tmp"]
     networks: [web_net]
     # healthcheck: defined by the web Dockerfile.
+
+  # Login-failure and privileged-access alerts: keycloak -(syslog)-> victorialogs <-(queries)- vmalert -> alertmanager
+  # -> mail. keycloak does not depend on these: sign-in works while they are down.
+  victorialogs:
+    <<: *hardened
+    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+    # The image has no shell, so there is no healthcheck here; vmalert's queries fail visibly when it is down.
+    user: "65532:65532"   # owner of /home/nonroot in the image, so the new volume is writable without root
+    read_only: true
+    tmpfs: ["/tmp"]
+    command:
+      - -storageDataPath=/home/nonroot/logs
+      - -syslog.listenAddr.tcp=:1514
+      - -retentionPeriod=7d   # events hold IP addresses (NFR-5)
+    volumes: ["victorialogs_data:/home/nonroot"]
+    networks: [logs_net, alerting_net]
+
+  vmalert:
+    <<: *hardened
+    image: victoriametrics/vmalert:v1.159.0@sha256:def50f99c54475118ef0d03f0f06e0675fed67a90e7eb5bcf9ead2f12a0c795c
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/tmp"]
+    command:
+      - -datasource.url=http://victorialogs:9428
+      - -notifier.url=http://alertmanager:9093
+      - -rule=/etc/vmalert/rules.yml
+      - -rule.defaultRuleType=vlogs
+      - -rule.evalDelay=5s
+    environment:
+      ALERT_FAIL_ACCOUNT: ${ALERT_FAIL_ACCOUNT:-5}
+      ALERT_FAIL_IP: ${ALERT_FAIL_IP:-20}
+      ALERT_FAIL_GLOBAL: ${ALERT_FAIL_GLOBAL:-50}
+    volumes: ["./alerting/rules.yml:/etc/vmalert/rules.yml:ro"]
+    networks: [alerting_net]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8880/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  alertmanager:
+    <<: *hardened
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/tmp", "/alertmanager"]
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+    volumes:
+      - ./alerting/start-alertmanager.sh:/etc/alertmanager/start.sh:ro
+      - ./alerting/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
+    networks: [alerting_net]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
 # TODO: openfga (>=1.18, caches OFF, own postgres datastore, NOT mysql/dolt)
 # TODO: dolt (sql-server, on an internal network shared only with the api)

@@ -1,0 +1,70 @@
+# Alert rules, evaluated by vmalert against the Keycloak event log in VictoriaLogs.
+# Every expression selects only records of the event logger's category (the syslog MSGID), then reads fields from the
+# start of the line. The message begins with a byte-order mark, hence the optional first character. The server escapes quotes inside values, so a value (a typed username, say) cannot add a field.
+# Thresholds come from the vmalert environment (defaults in docker-compose.yml). Counts are over 10 minutes for the
+# failed-login rules and 2 minutes for the others.
+groups:
+  - name: account-events
+    type: vlogs
+    interval: 30s
+    rules:
+      - alert: LoginFailuresAccount
+        expr: >-
+          _time:10m msg_id:="org.keycloak.events" _msg:~"^.?\\[org\\.keycloak\\.events\\] type=\"LOGIN_ERROR\", "
+          | extract "realmName=\"<realmName>\", " | extract "userId=\"<userId>\", "
+          | filter userId:!="null"
+          | stats by (realmName, userId) count() as matches
+          | filter matches:>=%{ALERT_FAIL_ACCOUNT}
+        annotations: &annotations
+          count: "{{ $value }}"
+          window: 10 minutes
+      - alert: LoginFailuresIP
+        expr: >-
+          _time:10m msg_id:="org.keycloak.events" _msg:~"^.?\\[org\\.keycloak\\.events\\] type=\"LOGIN_ERROR\", "
+          | extract "ipAddress=\"<ipAddress>\", "
+          | stats by (ipAddress) count() as matches
+          | filter matches:>=%{ALERT_FAIL_IP}
+        annotations: *annotations
+      - alert: LoginFailuresGlobal
+        expr: >-
+          _time:10m msg_id:="org.keycloak.events" _msg:~"^.?\\[org\\.keycloak\\.events\\] type=\"LOGIN_ERROR\", "
+          | stats count() as matches
+          | filter matches:>=%{ALERT_FAIL_GLOBAL}
+        annotations: *annotations
+      - alert: LoginLockout
+        expr: >-
+          _time:2m msg_id:="org.keycloak.events" _msg:~"^.?\\[org\\.keycloak\\.events\\] type=\"USER_DISABLED_BY_(TEMPORARY|PERMANENT)_LOCKOUT\", "
+          | extract "realmName=\"<realmName>\", " | extract "userId=\"<userId>\", "
+          | extract "ipAddress=\"<ipAddress>\", "
+          | stats by (realmName, userId, ipAddress) count() as matches
+          | filter matches:>=1
+        annotations: &recent
+          count: "{{ $value }}"
+          window: 2 minutes
+      # realmName and userId are the administrator's: the server logs who acted, and the target is in resourcePath.
+      - alert: PrivilegedGrant
+        expr: >-
+          _time:2m msg_id:="org.keycloak.events" (_msg:~"^.?\\[org\\.keycloak\\.events\\] operationType=\"CREATE\", .*resourceType=\"(REALM_ROLE_MAPPING|CLIENT_ROLE_MAPPING|GROUP_MEMBERSHIP)\", "
+          or _msg:~"^.?\\[org\\.keycloak\\.events\\] operationType=\"(CREATE|DELETE|UPDATE)\", .*resourceType=\"(REALM_ROLE|CLIENT_ROLE)\", resourcePath=\"[^\"]*composites")
+          | extract "realmName=\"<realmName>\", " | extract "userId=\"<userId>\", "
+          | extract "resourcePath=\"<resourcePath>\""
+          | stats by (realmName, userId, resourcePath) count() as matches
+          | filter matches:>=1
+        annotations: *recent
+      - alert: MasterRealmLogin
+        expr: >-
+          _time:2m msg_id:="org.keycloak.events" _msg:~"^.?\\[org\\.keycloak\\.events\\] type=\"(LOGIN|CLIENT_LOGIN)\", realmId=\"[^\"]*\", realmName=\"master\", "
+          | extract "realmName=\"<realmName>\", " | extract "userId=\"<userId>\", "
+          | extract "ipAddress=\"<ipAddress>\", "
+          | stats by (realmName, userId, ipAddress) count() as matches
+          | filter matches:>=1
+        annotations: *recent
+      # Event settings (path events/...) and realm settings (no path), which hold the event, lockout and flow settings.
+      - alert: AuditConfigChanged
+        expr: >-
+          _time:2m msg_id:="org.keycloak.events" _msg:~"^.?\\[org\\.keycloak\\.events\\] operationType=\"(UPDATE|DELETE)\", .*resourceType=\"REALM\", resourcePath=\"(events[^\"]*|null)\""
+          | extract "realmName=\"<realmName>\", " | extract "userId=\"<userId>\", "
+          | extract "resourcePath=\"<resourcePath>\""
+          | stats by (realmName, userId, resourcePath) count() as matches
+          | filter matches:>=1
+        annotations: *recent

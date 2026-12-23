@@ -13,7 +13,7 @@ project name (so volumes/networks never collide).
 | mail | Mailpit (dev overlay only) | real relay (`KC_SMTP_*`, `smtp_password`) | same |
 | test user | yes (`tests/scripts/seed-test-user.sh`) | no | no |
 | API `APP_ENV` | dev | staging | prod |
-| extra networks | `mail_net`, `mail_ui` (Mailpit) | `egress` (Keycloak to the SMTP relay) | same as staging |
+| extra networks | `mail_net`, `mail_ui` (Mailpit) | `egress` (Keycloak to the SMTP relay), `alert_egress` (Alertmanager to it) | same as staging |
 
 The network layout is described in [`implementation-notes.md`](implementation-notes.md#networks). `docker compose up -d`
 recreates the networks of an existing stack; volumes are unaffected.
@@ -24,7 +24,7 @@ environment they are run against.
 ## First-time setup
 - dev: `scripts/init-secrets.sh` (idempotent; also adds `COMPOSE_FILE`/`PUBLIC_HOSTPORT`/`HSTS_VALUE` to an older `.env`
   and writes `secrets/dev/`; **re-run it once on a checkout whose `.env` predates these settings**).
-- staging/prod: `cp .env.prod.example .env.prod` (fill `PUBLIC_HOST`, `PUBLIC_HOSTPORT`, `ACME_EMAIL`, `KC_SMTP_*`),
+- staging/prod: `cp .env.prod.example .env.prod` (fill `PUBLIC_HOST`, `PUBLIC_HOSTPORT`, `ACME_EMAIL`, `KC_SMTP_*`, `ALERT_EMAIL_TO`),
   `scripts/init-secrets.sh --files prod`, put the relay password in `secrets/prod/smtp_password`. See `secrets/README.md`.
 
 - every environment, after the first start: `scripts/harden-master-realm.sh` (dev) or
@@ -56,7 +56,7 @@ d=$(mktemp -d); cp -r secrets/README.md "$d" 2>/dev/null
 for e in staging prod; do
   sed -e 's/^PUBLIC_HOST=$/PUBLIC_HOST=x.example.org/;s/^PUBLIC_HOSTPORT=$/PUBLIC_HOSTPORT=x.example.org/' \
       -e 's/^ACME_EMAIL=$/ACME_EMAIL=ops@example.org/;s/^KC_SMTP_HOST=$/KC_SMTP_HOST=smtp.example.org/' \
-      -e 's/^KC_SMTP_FROM=$/KC_SMTP_FROM=noreply@example.org/' .env.$e.example > "$d/env.$e"
+      -e 's/^KC_SMTP_FROM=$/KC_SMTP_FROM=noreply@example.org/;s/^ALERT_EMAIL_TO=$/ALERT_EMAIL_TO=ops@example.org/' .env.$e.example > "$d/env.$e"
   scripts/init-secrets.sh --files $e >/dev/null   # real random files under secrets/$e (gitignored)
   docker compose --env-file "$d/env.$e" -f docker-compose.yml -f docker-compose.$e.yml config >/dev/null && echo "$e ok"
 done

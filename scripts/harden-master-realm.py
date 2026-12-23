@@ -20,6 +20,7 @@ REALM = {
     "bruteForceProtected": True, "permanentLockout": False, "failureFactor": 5,
     "waitIncrementSeconds": 60, "maxFailureWaitSeconds": 900,
     "eventsEnabled": True, "eventsExpiration": 604800, "adminEventsEnabled": True, "adminEventsDetailsEnabled": True,
+    "eventsListeners": ["jboss-logging"],   # the log that the alert rules read
     "browserFlow": FLOW,
 }
 # The executions under the username/password form, in order: (depth, provider or sub-flow name, requirement).

@@ -21,16 +21,18 @@ COMMON = {
     "web_net": {"caddy", "web"},
     "api_net": {"caddy", "api"},
     "auth_net": {"caddy", "oauth2-proxy", "keycloak"},
+    "logs_net": {"keycloak", "victorialogs"},
+    "alerting_net": {"victorialogs", "vmalert", "alertmanager"},
     "db_net": {"keycloak", "keycloak-db"},
     "session_net": {"oauth2-proxy", "valkey"},
     "limit_net": {"caddy", "ratelimit"},
 }
 MEMBERS = {
-    "dev": {**COMMON, "mail_net": {"keycloak", "mailpit"}, "mail_ui": {"mailpit"}},
-    "staging": {**COMMON, "egress": {"keycloak"}},
-    "prod": {**COMMON, "egress": {"keycloak"}},
+    "dev": {**COMMON, "mail_net": {"keycloak", "mailpit", "alertmanager"}, "mail_ui": {"mailpit"}},
+    "staging": {**COMMON, "egress": {"keycloak"}, "alert_egress": {"alertmanager"}},
+    "prod": {**COMMON, "egress": {"keycloak"}, "alert_egress": {"alertmanager"}},
 }
-EXTERNAL = {"edge", "mail_ui", "egress"}  # every other network is internal: true
+EXTERNAL = {"edge", "mail_ui", "egress", "alert_egress"}  # every other network is internal: true
 PUBLISHERS = {"dev": {"caddy", "mailpit"}, "staging": {"caddy"}, "prod": {"caddy"}}
 
 

@@ -186,6 +186,20 @@ exercises them.
   Password reset is not available to these accounts.
 - An existing database does not receive the roles or flows from the realm file (see "Keycloak").
 
+## Alerts
+
+- Signals and limits: design doc 06 §4.1. Keycloak's event metrics were not used: they have no account or address label
+  and do not cover admin events.
+- Keycloak's `jboss-logging` listener writes the events. Successes are raised from debug to info. The syslog format is
+  `[category] message` with octet framing; rules select on the MSGID (the category) and read fields from the start of
+  the line. The server escapes quotes inside values, which `test_alerts_live.py` checks with a forged username.
+- The realm of an admin event is the administrator's, not the realm that was changed. The target is in the resource path.
+- `keycloak` does not depend on the alert services, and syslog is asynchronous: sign-in works while the log store is down.
+- `alerting/start-alertmanager.sh` renders the mail configuration at start. Staging and prod require STARTTLS unless
+  `KC_SMTP_SSL` is true, whatever `KC_SMTP_STARTTLS` says. The relay password stays in its secret file.
+- A change to `alerting/rules.yml` or a threshold needs `docker compose up -d --force-recreate vmalert`.
+- The log volume is mounted at `/home/nonroot`, the one directory of the image owned by its non-root user.
+
 ## Hardening exceptions
 
 - Keycloak's root filesystem is not read-only: a non-optimised `start` runs the Quarkus build at boot. An optimised

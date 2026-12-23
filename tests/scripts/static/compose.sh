@@ -16,6 +16,7 @@ render() { # render <dir>
   sed -e 's/^PUBLIC_HOST=$/PUBLIC_HOST=x.example.org/;s/^PUBLIC_HOSTPORT=$/PUBLIC_HOSTPORT=x.example.org/' \
       -e 's/^ACME_EMAIL=$/ACME_EMAIL=ops@example.org/;s/^KC_SMTP_HOST=$/KC_SMTP_HOST=smtp.example.org/' \
       -e 's/^KC_SMTP_FROM=$/KC_SMTP_FROM=noreply@example.org/' .env.prod.example > "$dir/env.prod"
+  sed -i 's/^ALERT_EMAIL_TO=$/ALERT_EMAIL_TO=ops@example.org/' "$dir/env.staging" "$dir/env.prod"
   cp .env.example "$dir/env.dev"
   for e in dev staging prod; do
     local files=(-f docker-compose.yml -f "docker-compose.$e.yml")
@@ -31,6 +32,6 @@ render "$OUT/compose" || exit 2
 rc=0
 docker run --rm --network bridge -e COMPOSE_RENDERED_DIR=/rendered -e REPO_ROOT=/repo -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
   -v "$ROOT:/repo:ro" -v "$OUT/compose:/rendered:ro" "$PY_IMG" sh -c \
-  'pip install -q --root-user-action=ignore --target /tmp/site -r /repo/tests/config/requirements.txt >/dev/null && cd /tmp && PYTHONPATH=/tmp/site PYTHONDONTWRITEBYTECODE=1 python -m pytest --noconftest -p no:cacheprovider -q /repo/tests/config/test_compose_networks.py' \
+  'pip install -q --root-user-action=ignore --target /tmp/site -r /repo/tests/config/requirements.txt >/dev/null && cd /tmp && PYTHONPATH=/tmp/site PYTHONDONTWRITEBYTECODE=1 python -m pytest --noconftest -p no:cacheprovider -q /repo/tests/config/test_compose_networks.py /repo/tests/config/test_alerting_config.py' \
   || { prc=$?; [[ $prc -eq 1 ]] && rc=1 || exit 2; }
 exit $rc

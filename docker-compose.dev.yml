@@ -17,7 +17,7 @@ secrets:
   oauth2_proxy_cookie_secret: {file: ./secrets/dev/oauth2_proxy_cookie_secret}
 
 networks:
-  mail_net:            # keycloak to mailpit SMTP
+  mail_net:            # keycloak and alertmanager to mailpit SMTP
     internal: true
   mail_ui: {}          # only to publish the mailpit UI port; nothing else joins it
 
@@ -47,6 +47,17 @@ services:
   api:
     environment:
       APP_ENV: dev
+
+  alertmanager:
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-ops@corroborate.test}
+      ALERT_SMTP_HOST: mailpit
+      ALERT_SMTP_PORT: "1025"
+      ALERT_SMTP_FROM: alerts@${PUBLIC_HOST}
+      ALERT_SMTP_REQUIRE_TLS: "false"   # mailpit, on an internal network
+    depends_on:
+      mailpit: {condition: service_started}
+    networks: [mail_net]
 
   mailpit:
     restart: unless-stopped

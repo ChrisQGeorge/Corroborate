@@ -1,0 +1,36 @@
+# Rendered by alerting/start-alertmanager.sh (Alertmanager does not expand environment variables). The mail carries only
+# the fields named below: never the log line, a username, an address of a user, a session id or a code.
+global:
+  smtp_smarthost: "@SMTP_HOST@:@SMTP_PORT@"
+  smtp_from: "@SMTP_FROM@"
+  smtp_require_tls: @REQUIRE_TLS@
+@AUTH@
+route:
+  receiver: operator
+  group_by: [alertname, realmName, userId, ipAddress, resourcePath]
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 4h
+receivers:
+  - name: operator
+    email_configs:
+      - to: "@EMAIL_TO@"
+        force_implicit_tls: @IMPLICIT_TLS@
+        headers:
+          Subject: '[Corroborate] {{ .CommonLabels.alertname }}'
+        html: ''
+        text: |
+          {{ range .Alerts -}}
+          alert: {{ .Labels.alertname }}
+          count: {{ .Annotations.count }}
+          window: {{ .Annotations.window }}
+          realm: {{ .Labels.realmName }}
+          userId: {{ .Labels.userId }}
+          ipAddress: {{ .Labels.ipAddress }}
+          resourcePath: {{ .Labels.resourcePath }}
+
+          {{ end -}}
+          {{ if eq .CommonLabels.alertname "PrivilegedGrant" -}}
+          Check the target in the admin console: the event does not name the role. The realm and userId are those of
+          the administrator who acted.
+          {{- end }}
