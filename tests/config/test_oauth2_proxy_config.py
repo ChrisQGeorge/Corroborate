@@ -7,6 +7,7 @@ whether someone added `skip_auth_regex` or flipped `cookie_secure` (AIR-03, AIR-
 Pure plain python (3.11+ for tomllib) + PyYAML; no docker needed to run it.
 """
 import ipaddress
+import json
 import os
 import re
 import tomllib
@@ -72,7 +73,9 @@ def test_air_16_cookie_flags(cfg):
 
 def test_air_16_cookie_lifetime_bounded(cfg):
     expire, refresh = seconds(cfg["cookie_expire"]), seconds(cfg["cookie_refresh"])
-    assert 0 < expire <= 30 * 86400, f"cookie_expire {cfg['cookie_expire']} unbounded or > 30d"
+    assert 0 < expire <= 90 * 86400, f"cookie_expire {cfg['cookie_expire']} unbounded or > 90d"
+    realm = json.loads((Path(__file__).resolve().parents[2] / "keycloak" / "realm-corroborate.json").read_text())
+    assert expire == realm["ssoSessionMaxLifespanRememberMe"], "the proxy cookie must not cut a remembered session short"
     assert 0 < refresh < expire, "cookie_refresh must be set and shorter than cookie_expire"
 
 

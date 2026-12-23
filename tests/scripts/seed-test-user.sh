@@ -22,7 +22,7 @@ EMAIL="${TEST_USER}@corroborate.test"
 uid="$(kc get users -r "$REALM" -q "username=$TEST_USER" -q exact=true --fields id --format csv --noquotes | head -1 || true)"
 if [ -z "$uid" ]; then
   kc create users -r "$REALM" -s "username=$TEST_USER" -s "email=$EMAIL" -s emailVerified=true -s enabled=true \
-     -s firstName=Test -s lastName=User -s 'requiredActions=[]' >/dev/null
+     -s 'requiredActions=[]' >/dev/null
   uid="$(kc get users -r "$REALM" -q "username=$TEST_USER" -q exact=true --fields id --format csv --noquotes | head -1)"
   echo "created $TEST_USER"
 else

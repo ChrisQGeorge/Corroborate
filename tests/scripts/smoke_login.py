@@ -152,7 +152,7 @@ def register_path():
     fm = re.search(r'<form[^>]*action="([^"]+)"', reg.body)
     if not check(bool(fm), "registration form served"): return
     fields = {"username": name, "email": email, "firstName": "Smoke", "lastName": "Test", "password": pw, "password-confirm": pw}
-    # only send fields the form actually has
+    # only send fields the form actually has (the name fields exist only on a database whose realm predates the current profile)
     fields = {k: v for k, v in fields.items() if f'name="{k}"' in reg.body}
     res = c.req("POST", urljoin(reg.url, unescape(fm.group(1))), urlencode(fields).encode(), {"Content-Type": "application/x-www-form-urlencoded"}, follow=True)
     check('name="password"' not in reg.body, "registration form asks for no password before the address is verified")

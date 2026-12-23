@@ -119,7 +119,8 @@ services:
 
   keycloak:
     <<: *hardened
-    image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
+    # Pinned Keycloak plus the breached-password list (keycloak/Dockerfile holds the pin).
+    build: ./keycloak
     # NOT read_only: `start` (non-optimized) runs the Quarkus build step at boot and writes under /opt/keycloak.
     # TODO: bake an optimized image (kc.sh build) and then set read_only: true + tmpfs /tmp.
     # Runs as uid 1000 (image default); no capabilities needed.
@@ -135,6 +136,8 @@ services:
       - --http-enabled=true            # plain HTTP on internal networks only; TLS terminates at Caddy
       - --proxy-headers=xforwarded     # only caddy and oauth2-proxy share a network with this port (auth_net)
       - --health-enabled=true
+      # The built-in mail listener reports credential changes only; by default it would also mail on every failed login.
+      - --spi-events-listener--email--include-events=update_credential,remove_credential
       # Features off = the 2026 CVE surface (Authorization Services/UMA, JWT grant, token exchange, device/CIBA, scripts ...)
       # and default features the app does not use. An unknown name stops the server at boot. After a version bump,
       # compare serverinfo (tests/stack/test_keycloak_version_live.py pins the enabled set).

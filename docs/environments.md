@@ -34,6 +34,12 @@ environment they are run against.
 - an existing checkout: run `scripts/init-secrets.sh` (or `--files <env>`) again before `up`; it adds the
   `kc_seed_client_secret` secret.
 
+## Realm changes and an existing database
+`--import-realm` imports the realm only when it does not exist yet, so a change to `keycloak/realm-corroborate.json`
+does not reach a database that already holds the realm. No migration tool exists. Either start from an empty database
+volume (development: this deletes every account) or apply the changed settings by hand in the operator console, then
+compare them with the realm file. After an update that changes `keycloak/`, run `docker compose up -d --build`.
+
 ## API settings (`api/app/config.py`)
 `Settings` is the only code that reads the environment. `APP_ENV` = dev|staging|prod (unset = dev). In staging/prod
 nothing defaults: `ALLOWED_HOSTS` missing/empty fails boot (`APP_ENV=prod: missing required setting(s) ALLOWED_HOSTS ...`),

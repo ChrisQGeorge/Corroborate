@@ -139,6 +139,23 @@ Suites that log in repeatedly can raise the limits with `tests/stack/stack.sh up
 - The passkey feature is on and the default browser flow is not customised. Registration is through the
   `webauthn-register-passwordless` required action or the account console.
 
+## Account settings and events
+
+The realm file sets these; `tests/config/test_keycloak_realm.py` pins them and `tests/stack/test_realm_*_live.py`
+exercises them.
+
+- Keycloak is built from `keycloak/Dockerfile`: the pinned image and the breached-password list.
+- Password list: the entries of 12 or more characters from a SecLists list at a pinned commit, rebuilt by
+  `scripts/gen-password-denylist.sh`. The comparison ignores case.
+- User profile: `username`, `email`, an optional `pseudonym` (3 to 40 characters, not unique) and `resetNotBefore`
+  (administrators only). Unmanaged attributes are off.
+- Login events expire after 7 days. Admin events are kept without expiry, as the record of administrative changes.
+- The built-in `email` listener is limited to credential changes and removals.
+- Sensitive account actions ask for the password again when the last authentication is older than 5 minutes.
+- The proxy cookie lasts 90 days, the longest Remember Me session. Shorter Keycloak limits still apply, again at the
+  next refresh.
+- The application realm's `admin-cli` client is disabled.
+
 ## Hardening exceptions
 
 - Keycloak's root filesystem is not read-only: a non-optimised `start` runs the Quarkus build at boot. An optimised

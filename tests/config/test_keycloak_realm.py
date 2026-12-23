@@ -55,6 +55,7 @@ DELIBERATE = {
 MAX_ACCESS_TOKEN_S = 900          # 15 min
 MAX_SSO_IDLE_S = 7 * 24 * 3600
 MAX_SSO_MAX_S = 30 * 24 * 3600
+MAX_REMEMBER_ME_S = 90 * 24 * 3600
 MIN_FAILURE_FACTOR, MAX_FAILURE_FACTOR = 3, 10
 MIN_WAIT_S = 30
 MIN_PASSWORD_LENGTH = 12
@@ -144,7 +145,7 @@ def test_token_and_session_lifetimes_bounded(realm):
     assert _num(realm, "ssoSessionIdleTimeout") <= _num(realm, "ssoSessionMaxLifespan")
     for k in ("ssoSessionIdleTimeoutRememberMe", "ssoSessionMaxLifespanRememberMe"):
         if k in realm:  # 0 means "inherit" in Keycloak; any explicit value must stay bounded
-            assert 0 <= _num(realm, k) <= MAX_SSO_MAX_S, f"{k} unbounded"
+            assert 0 <= _num(realm, k) <= MAX_REMEMBER_ME_S, f"{k} unbounded"
     if "accessCodeLifespan" in realm:
         assert 0 < _num(realm, "accessCodeLifespan") <= 300, "authorization code must be short-lived"
 
@@ -236,7 +237,8 @@ def test_redirect_uris_are_exact(clients):
             assert u.startswith("https://") or u.startswith("https://${"), f"{c['clientId']}: redirect {u!r} is not https"
             assert "*" not in u or _waived(c, "redirect-wildcard"), f"{c['clientId']}: wildcard in redirect URI {u!r}"
             assert not re.search(r"\$\{[^}]*\}\*|https://\*|://\*", u), f"{c['clientId']}: wildcard host {u!r}"
-        assert c.get("redirectUris"), f"{c['clientId']}: standard flow client without redirect URIs"
+        if c.get("standardFlowEnabled", True):
+            assert c.get("redirectUris"), f"{c['clientId']}: standard flow client without redirect URIs"
         assert c.get("rootUrl", "") in ("",) or c["rootUrl"].startswith("https://")
         post = (c.get("attributes") or {}).get("post.logout.redirect.uris", "")
         for p in filter(None, post.split("##")):
@@ -272,8 +274,15 @@ def _keycloak_service_lines():
 
 
 def test_keycloak_image_pinned():
-    m = re.search(r"^    image: quay\.io/keycloak/keycloak:(\d+)\.(\d+)\.(\d+)@sha256:[0-9a-f]{64}$", _keycloak_service_lines(), re.M)
-    assert m, "keycloak image must be tag@sha256 digest"
+    """The compose service builds keycloak/Dockerfile, which holds the pin."""
+    assert re.search(r"^    build: \./keycloak$", _keycloak_service_lines(), re.M), "keycloak is not built from ./keycloak"
+    assert not re.search(r"^    image:", _keycloak_service_lines(), re.M), "an image line would bypass keycloak/Dockerfile"
+    froms = re.findall(r"^FROM (\S+)", (ROOT / "keycloak" / "Dockerfile").read_text(), re.M)
+    external = [f for f in froms if ":" in f]
+    assert external and all(re.fullmatch(r"\S+:[\w.\-]+@sha256:[0-9a-f]{64}", f) for f in external), f"unpinned base: {external}"
+    assert froms[-1] == "keycloak", "the final stage must be the pinned Keycloak image"
+    m = re.fullmatch(r"quay\.io/keycloak/keycloak:(\d+)\.(\d+)\.(\d+)@sha256:[0-9a-f]{64}", external[0])
+    assert m, "the first stage must be the Keycloak image as tag@sha256"
     assert tuple(map(int, m.groups())) >= MIN_KEYCLOAK, f"keycloak older than {MIN_KEYCLOAK}"
 
 
@@ -286,6 +295,7 @@ def test_disabled_features_pinned():
     for overlay in ("dev", "staging", "prod"):
         other = (ROOT / f"docker-compose.{overlay}.yml").read_text()
         assert "keycloak/keycloak:" not in other and "--features" not in other, f"{overlay} overlay overrides the pinned image or features"
+        assert "--spi-events-listener" not in other, f"{overlay} overlay overrides the mail listener events"
 
 
 def test_email_verified_before_credential_setup(realm):
@@ -293,3 +303,77 @@ def test_email_verified_before_credential_setup(realm):
     order = {a["alias"]: a["priority"] for a in realm["requiredActions"]}
     for later in ("UPDATE_PASSWORD", "CONFIGURE_TOTP"):
         assert order["VERIFY_EMAIL"] < order[later], f"{later} would run before the email address is verified"
+
+
+# ---- account settings (design 04) --------------------------------------------------------------------------------------
+def test_password_list_policy(realm):
+    assert "passwordBlacklist(common-passwords.txt)" in realm["passwordPolicy"]
+
+
+def test_password_list_contents():
+    words = (ROOT / "keycloak" / "password-blacklists" / "common-passwords.txt").read_text(encoding="utf-8").split("\n")
+    assert words.pop() == ""
+    assert len(words) >= 3000
+    assert all(len(w) >= MIN_PASSWORD_LENGTH and w == w.lower() for w in words)
+    assert len(words) == len(set(words))
+    assert {"password1234", "123456789012"} <= set(words)
+    assert "MIT License" in (ROOT / "keycloak" / "password-blacklists" / "LICENSE").read_text()
+    dockerfile = (ROOT / "keycloak" / "Dockerfile").read_text()
+    assert "/opt/keycloak/data/password-blacklists/common-passwords.txt" in dockerfile
+
+
+def _profile(realm):
+    components = realm["components"]["org.keycloak.userprofile.UserProfileProvider"]
+    assert [c["providerId"] for c in components] == ["declarative-user-profile"]
+    return json.loads(components[0]["config"]["kc.user.profile.config"][0])
+
+
+def test_user_profile_is_minimal(realm):
+    profile = _profile(realm)
+    attributes = {a["name"]: a for a in profile["attributes"]}
+    assert set(attributes) == {"username", "email", "pseudonym", "resetNotBefore"}
+    assert "unmanagedAttributePolicy" not in profile, "unmanaged attributes must stay disabled"
+    assert attributes["resetNotBefore"]["permissions"] == {"view": ["admin"], "edit": ["admin"]}
+    assert attributes["pseudonym"]["validations"]["length"] == {"min": 3, "max": 40}
+    assert "required" not in attributes["pseudonym"]
+    assert list(realm["components"]) == ["org.keycloak.userprofile.UserProfileProvider"], (
+        "other components in the export replace server defaults (keys, registration policies)")
+
+
+def test_login_events_expire_after_seven_days(realm):
+    assert realm["eventsExpiration"] == 7 * 24 * 3600
+
+
+def test_event_listeners(realm):
+    assert sorted(realm["eventsListeners"]) == ["email", "jboss-logging"]
+    found = re.findall(r"^      - --spi-events-listener--email--include-events=(\S+)", _keycloak_service_lines(), re.M)
+    assert found == ["update_credential,remove_credential"], "the mail listener must not report failed logins"
+
+
+REAUTH_ACTIONS = ("CONFIGURE_TOTP", "UPDATE_PASSWORD", "UPDATE_EMAIL", "webauthn-register",
+                  "webauthn-register-passwordless", "delete_credential")
+
+
+@pytest.mark.parametrize("alias", REAUTH_ACTIONS)
+def test_sensitive_actions_need_recent_authentication(realm, alias):
+    action = next(a for a in realm["requiredActions"] if a["alias"] == alias)
+    assert action["enabled"] is True
+    assert 0 < int(action["config"]["max_auth_age"]) <= 300
+
+
+def test_reset_link_lifetime(realm):
+    assert 0 < realm["actionTokenGeneratedByUserLifespan"] <= 300
+
+
+def test_remember_me_lifetimes(realm):
+    assert realm["ssoSessionIdleTimeoutRememberMe"] == 30 * 24 * 3600
+    assert realm["ssoSessionMaxLifespanRememberMe"] == 90 * 24 * 3600
+    assert (realm["ssoSessionIdleTimeout"], realm["ssoSessionMaxLifespan"]) == (1800, 36000)
+
+
+def test_admin_cli_accepts_no_grant(clients):
+    client = next((c for c in clients if c["clientId"] == "admin-cli"), None)
+    assert client, "without an entry the server creates a public admin-cli client with the password grant"
+    assert client["enabled"] is False
+    for flow in ("directAccessGrantsEnabled", "standardFlowEnabled", "implicitFlowEnabled", "serviceAccountsEnabled"):
+        assert client[flow] is False, flow
