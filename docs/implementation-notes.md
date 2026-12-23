@@ -136,8 +136,9 @@ Suites that log in repeatedly can raise the limits with `tests/stack/stack.sh up
   grant until `scripts/harden-master-realm.sh` turns it off.
 - No identity providers are configured and `identity-brokering-api` is disabled. The `manage-account-links` role has
   not been removed per user.
-- The passkey feature is on and the default browser flow is not customised. Registration is through the
-  `webauthn-register-passwordless` required action or the account console.
+- The passkey feature is on. Registration is through the `webauthn-register-passwordless` required action or the
+  account console. The browser, reset-credentials and direct grant flows are copies with one added check (see "Passkey
+  for moderator and admin").
 
 ## Account settings and events
 
@@ -166,6 +167,24 @@ exercises them.
   next refresh.
 - A reset link opened in a browser other than the one that requested it sets the password without signing in.
 - The application realm's `admin-cli` client is disabled.
+
+## Passkey for moderator and admin
+
+- Realm roles `moderator` and `admin` each contain the marker role `privileged`. None is a default role, and `admin`
+  grants no Keycloak console right.
+- An account holding `privileged` signs in by passkey only. Its password is refused with "Sign in with a passkey.",
+  with or without a one-time code, by the browser flow, the reset flow and the direct grant flow. A password sign-in
+  never offers to register a passkey. Other accounts are not asked for one.
+- The extension ends a privileged sign-in that used no passkey (a mailed link, or a login begun before the grant), and
+  ends every session, offline sessions included, when an account gains the role by a role grant or by joining a group.
+  The api/proxy session then ends at its next refresh.
+- Roles are granted to users directly.
+- The check is made at sign-in, not per request. The api has no role checks yet.
+- Grant: the user registers a passkey (two are recommended) in the account console, then the operator grants the role
+  in the administration console.
+- Lost passkey: the operator removes the role, the user registers a new passkey, the operator grants the role again.
+  Password reset is not available to these accounts.
+- An existing database does not receive the roles or flows from the realm file (see "Keycloak").
 
 ## Hardening exceptions
 

@@ -377,3 +377,66 @@ def test_admin_cli_accepts_no_grant(clients):
     assert client["enabled"] is False
     for flow in ("directAccessGrantsEnabled", "standardFlowEnabled", "implicitFlowEnabled", "serviceAccountsEnabled"):
         assert client[flow] is False, flow
+
+
+# ---- passkey for moderator and admin -----------------------------------------------------------------------------------
+def _flow(realm, alias):
+    found = [f for f in realm["authenticationFlows"] if f["alias"] == alias]
+    assert len(found) == 1, f"flow {alias!r}"
+    return found[0]
+
+
+def _steps(realm, alias):
+    """(authenticator or sub-flow alias, requirement) in execution order."""
+    ordered = sorted(_flow(realm, alias)["authenticationExecutions"], key=lambda e: e["priority"])
+    return [(e.get("flowAlias") or e["authenticator"], e["requirement"]) for e in ordered]
+
+
+def _config(realm, flow, authenticator):
+    execution = next(e for e in _flow(realm, flow)["authenticationExecutions"] if e.get("authenticator") == authenticator)
+    return next(c["config"] for c in realm["authenticatorConfig"] if c["alias"] == execution["authenticatorConfig"])
+
+
+def test_privileged_roles(realm):
+    roles = {r["name"]: r for r in realm["roles"]["realm"]}
+    for name in ("moderator", "admin"):
+        assert roles[name]["composites"] == {"realm": ["privileged"]}, f"{name} must carry only the privileged marker"
+    assert not roles["privileged"].get("composite")
+    default = json.dumps([realm.get("defaultRole"), realm.get("defaultRoles"), realm.get("defaultGroups"),
+                          realm.get("groups")])
+    assert not re.search(r'"(privileged|moderator|admin)"', default), "a privileged role is granted by default"
+
+
+def test_flow_bindings(realm):
+    assert realm["browserFlow"] == "browser-mfa"
+    assert realm["resetCredentialsFlow"] == "reset-credentials-mfa"
+    assert realm["directGrantFlow"] == "direct-grant-mfa"
+
+
+@pytest.mark.parametrize("parent,subflow,prefix,passkey_exempt", [
+    ("browser-mfa forms", "browser-mfa privileged needs passkey", "browser-mfa", True),
+    ("reset-credentials-mfa", "reset-mfa privileged needs passkey", "reset-mfa", False),
+    ("direct-grant-mfa", "grant-mfa privileged needs passkey", "grant-mfa", False),
+])
+def test_privileged_accounts_are_denied_without_a_passkey(realm, parent, subflow, prefix, passkey_exempt):
+    assert (subflow, "CONDITIONAL") in _steps(realm, parent)
+    expected = [("conditional-user-role", "REQUIRED")]
+    if passkey_exempt:
+        expected.append(("conditional-credential", "REQUIRED"))
+    expected.append(("deny-access-authenticator", "REQUIRED"))
+    assert _steps(realm, subflow) == expected
+    assert _config(realm, subflow, "conditional-user-role") == {"condUserRole": "privileged", "negate": "false"}
+    if passkey_exempt:
+        assert _config(realm, subflow, "conditional-credential") == {"credentials": "webauthn-passwordless",
+                                                                     "included": "false"}
+
+
+def test_the_denial_is_reached(realm):
+    """The check follows the step that identifies the account and precedes any change to it."""
+    assert _steps(realm, "browser-mfa")[-1] == ("browser-mfa forms", "ALTERNATIVE")
+    forms = [s for s, _ in _steps(realm, "browser-mfa forms")]
+    assert forms[0] == "auth-username-password-form" and forms[-1] == "browser-mfa privileged needs passkey"
+    reset = [s for s, _ in _steps(realm, "reset-credentials-mfa")]
+    assert reset.index("reset-credential-email") < reset.index("reset-mfa privileged needs passkey") < reset.index(
+        "reset-password")
+    assert _steps(realm, "direct-grant-mfa")[-1][0] == "grant-mfa privileged needs passkey"

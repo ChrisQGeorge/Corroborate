@@ -38,9 +38,12 @@ curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/admin/realms/c
 curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/admin/realms/corroborate/clients?clientId=corroborate-web" > "$OUT/keycloak-client-effective.json" || exit 2
 curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/admin/realms/corroborate/authentication/required-actions" > "$OUT/keycloak-actions-effective.json" || exit 2
 curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/admin/realms/corroborate/users/profile" > "$OUT/keycloak-profile-effective.json" || exit 2
+for q in flows:authentication/flows browser-flow:authentication/flows/browser-mfa/executions reset-flow:authentication/flows/reset-credentials-mfa/executions grant-flow:authentication/flows/direct-grant-mfa/executions moderator:roles/moderator/composites admin-role:roles/admin/composites default-roles:roles/default-roles-corroborate/composites; do
+  curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/admin/realms/corroborate/${q#*:}" > "$OUT/keycloak-${q%%:*}-effective.json" || exit 2
+done
 curl -fsS -H "Authorization: Bearer $tok" "http://127.0.0.1:$port/admin/serverinfo" > "$OUT/keycloak-serverinfo.json" || exit 2
 python3 -I - "$OUT/keycloak-realm-effective.json" "$OUT/keycloak-client-effective.json" "$OUT/keycloak-serverinfo.json" "$KC_OFF" \
-  "$OUT/keycloak-actions-effective.json" "$OUT/keycloak-profile-effective.json" <<'PY' || rc=1
+  "$OUT/keycloak-actions-effective.json" "$OUT/keycloak-profile-effective.json" "$OUT" <<'PY' || rc=1
 import json, re, sys
 r = json.load(open(sys.argv[1])); c = json.load(open(sys.argv[2]))[0]
 want = {"sslRequired": "external", "bruteForceProtected": True, "verifyEmail": True, "registrationAllowed": True, "revokeRefreshToken": True,
@@ -63,6 +66,20 @@ for alias in ("CONFIGURE_TOTP", "UPDATE_PASSWORD", "UPDATE_EMAIL", "webauthn-reg
     if not actions.get(alias, {}).get("enabled") or age != "300": bad.append(f"required action {alias}: max_auth_age {age!r}")
 names = sorted(a["name"] for a in json.load(open(sys.argv[6]))["attributes"])
 if names != ["email", "pseudonym", "resetNotBefore", "username"]: bad.append(f"user profile attributes: {names}")
+read = lambda n: json.load(open(f"{sys.argv[7]}/keycloak-{n}-effective.json"))
+for k, v in {"browserFlow": "browser-mfa", "resetCredentialsFlow": "reset-credentials-mfa", "directGrantFlow": "direct-grant-mfa"}.items():
+    if r.get(k) != v: bad.append(f"realm.{k}: effective {r.get(k)!r}, expected {v!r}")
+lost = {"browser", "direct grant", "registration", "reset credentials", "clients", "first broker login", "docker auth"} - {f["alias"] for f in read("flows")}
+if lost: bad.append(f"built-in flows missing after import: {sorted(lost)}")
+for name in ("browser", "reset", "grant"):
+    steps = read(f"{name}-flow")
+    at = next((i for i, e in enumerate(steps) if str(e.get("displayName")).endswith("privileged needs passkey")), None)
+    inner = [] if at is None else [(e.get("providerId"), e["requirement"]) for e in steps[at + 1:] if e["level"] > steps[at]["level"]]
+    if at is None or steps[at]["requirement"] != "CONDITIONAL" or ("deny-access-authenticator", "REQUIRED") not in inner or ("conditional-user-role", "REQUIRED") not in inner:
+        bad.append(f"{name} flow: the privileged-account denial is missing after import")
+for n in ("moderator", "admin-role"):
+    if [x["name"] for x in read(n)] != ["privileged"]: bad.append(f"{n}: composites {[x['name'] for x in read(n)]}")
+if {"privileged", "moderator", "admin"} & {x["name"] for x in read("default-roles")}: bad.append("a privileged role is a default role")
 print("### keycloak import + readback: " + ("FAIL" if bad else "ok (realm imported into pinned Keycloak, effective settings match)"))
 for b in bad: print("- " + b)
 sys.exit(1 if bad else 0)
