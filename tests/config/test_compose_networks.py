@@ -23,6 +23,7 @@ COMMON = {
     "auth_net": {"caddy", "oauth2-proxy", "keycloak"},
     "db_net": {"keycloak", "keycloak-db"},
     "session_net": {"oauth2-proxy", "valkey"},
+    "limit_net": {"caddy", "ratelimit"},
 }
 MEMBERS = {
     "dev": {**COMMON, "mail_net": {"keycloak", "mailpit"}, "mail_ui": {"mailpit"}},

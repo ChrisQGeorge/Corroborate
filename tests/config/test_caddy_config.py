@@ -128,7 +128,8 @@ def test_air_12_client_identity_headers_stripped_before_any_proxy(handlers):
 def test_air_12_authorization_stripped_for_everything_but_keycloak(handlers):
     for h, pre, _ in handlers:
         if h.get("handler") == "reverse_proxy" and not any(d.startswith("keycloak:") for d in dials(h)):
-            assert "authorization" in request_deletes(pre), f"{dials(h)}: client Authorization header reaches the upstream"
+            own = {x.lower() for x in h.get("headers", {}).get("request", {}).get("delete", [])}  # header_up -Name
+            assert "authorization" in request_deletes(pre) | own, f"{dials(h)}: client Authorization header reaches the upstream"
 
 
 def test_air_12_trusted_proxies_static_and_empty(server):
@@ -313,11 +314,40 @@ def test_https_only_no_cleartext_listener_or_redirect_present(env, caddy, server
     assert not server.get("tls_connection_policies") or server["tls_connection_policies"][0].get("default_sni")
 
 
-@gap("Planned hardening: request body size limit at the edge (`request_body { max_size }`)", "2027-01-31")
 def test_air_15_request_body_size_limit(handlers):
     limits = [h for h, _, _ in handlers if h.get("handler") == "request_body" and h.get("max_size")]
     assert limits, "no request_body max_size anywhere"
     assert all(h["max_size"] <= 10 * 1024 * 1024 for h in limits)
+    for h, pre, _ in handlers:
+        if h.get("handler") == "reverse_proxy":
+            assert any(p.get("handler") == "request_body" for p in pre), f"{dials(h)}: proxied without a body cap"
+
+
+def test_air_15_slow_and_oversized_requests_are_cut_off(server):
+    second = 10**9
+    assert 0 < server["read_header_timeout"] <= 15 * second
+    assert 0 < server["read_timeout"] <= 60 * second
+    assert 0 < server["write_timeout"] <= 300 * second
+    assert 0 < server["idle_timeout"] <= 300 * second
+    assert 0 < server["max_header_bytes"] <= 128 * 1024
+
+
+def is_limiter(h):
+    return h.get("handler") == "reverse_proxy" and dials(h) == ["ratelimit:8080"]
+
+
+@pytest.mark.parametrize("upstream,check", [("keycloak:", "auth"), ("oauth2-proxy:", "oauth2"), ("api:", "api")])
+def test_every_public_dynamic_route_is_rate_limited_first(handlers, upstream, check):
+    targets = [(h, pre) for h, pre, _ in handlers if h.get("handler") == "reverse_proxy"
+               and any(d.startswith(upstream) for d in dials(h)) and not h.get("handle_response")]
+    assert targets
+    for h, pre in targets:
+        earlier = [p for p in pre if p.get("handler") == "reverse_proxy"]
+        assert earlier and is_limiter(earlier[0]), f"{dials(h)}: the limiter is not the first upstream call"
+        limiter = earlier[0]
+        assert limiter["rewrite"] == {"method": "GET", "uri": f"/check/{check}?"}
+        removed = set(limiter["headers"]["request"].get("delete", []))
+        assert {"Cookie", "Authorization"} <= removed, "credentials are sent to the limiter"
 
 
 def test_no_log_credentials_or_header_capture(caddy):

@@ -1,0 +1,6 @@
+# For suites that log in repeatedly: tests/stack/stack.sh up --file tests/stack/relaxed-limits.yml
+# Rate-limit tests run against the shipped limits instead.
+services:
+  ratelimit:
+    volumes:
+      - ./tests/stack/relaxed-ratelimit.conf:/etc/nginx/nginx.conf:ro

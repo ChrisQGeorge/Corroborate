@@ -9,7 +9,7 @@
 # Networks: one per trust link. Only `edge` publishes ports (caddy). All others here are internal:true (no egress, no
 # published ports), so a service reaches only what it shares a network with:
 #   web_net caddy-web      api_net caddy-api      auth_net caddy, oauth2-proxy, keycloak
-#   db_net keycloak-keycloak-db      session_net oauth2-proxy-valkey
+#   db_net keycloak-keycloak-db      session_net oauth2-proxy-valkey      limit_net caddy-ratelimit
 # Overlays add: mail_net and mail_ui (dev, mailpit), egress (staging/prod, keycloak to the SMTP relay).
 # The membership is pinned by tests/config/test_compose_networks.py; a new service or network is added there too.
 # Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18 (keycloak: 2026-12-22),
@@ -33,6 +33,8 @@ networks:
   db_net:
     internal: true
   session_net:
+    internal: true
+  limit_net:
     internal: true
 
 # Secret SOURCES (environment: or file:) are defined by each overlay; services only name them here.
@@ -68,7 +70,7 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks: [edge, web_net, api_net, auth_net]
+    networks: [edge, web_net, api_net, auth_net, limit_net]
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 $${PUBLIC_PORT}"]
       interval: 10s
@@ -79,6 +81,22 @@ services:
       oauth2-proxy: {condition: service_healthy}
       api: {condition: service_started}
       web: {condition: service_started}
+      ratelimit: {condition: service_healthy}
+
+  ratelimit:
+    <<: *hardened
+    # The web image's base (web/Dockerfile, final stage), used as the rate-limit decision service.
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+    read_only: true
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./ratelimit/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks: [limit_net]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   keycloak-db:
     <<: *hardened

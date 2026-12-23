@@ -85,6 +85,35 @@ the script. A session opened before the script ran stays valid until it expires.
 The bootstrap variables have no effect once the `master` realm exists. The scripts keep working: they use
 `corroborate-seed`.
 
+## Rate limits, size limits and client addresses
+
+The edge asks the `ratelimit` service (the web image's unprivileged nginx base with `limit_req`, no extra module or
+build) before it proxies a public `/auth`, `/oauth2` or `/api` request. Limits are per client address
+(`ratelimit/nginx.conf`):
+
+| class | requests | rate / burst |
+|---|---|---|
+| login | POST login form and token endpoint | 20 per minute / 10 |
+| register | POST registration form | 5 per minute / 5 |
+| reset | POST credential reset and required-action forms | 10 per minute / 5 |
+| oauth2 | `/oauth2/*` | 60 per minute / 20 |
+| api | `/api/*` | 10 per second / 40 |
+| other | the rest of `/auth/*` | 20 per second / 100 |
+
+Over the limit the edge answers 429 with `Retry-After: 60`. If the service is down, these paths answer 502: nothing is
+served unchecked. No key contains a user name or anything else the caller chooses, so one address cannot lock out
+another; the per-account lock stays Keycloak's temporary lockout. The
+static application is not rate limited. Behind a shared address (NAT), users share a budget.
+
+The public site refuses request bodies over 1 MB with 413, and request headers over 64 KB. Slow headers are cut off
+after 10 s, slow bodies after 30 s. The operator listener has the timeouts but no body limit.
+
+The edge is the first hop and overwrites `X-Forwarded-For`; production
+publishes on an IPv4 address. A proxy or CDN in front of the edge
+changes this and needs `trusted_proxies` and the limiter's `set_real_ip_from` reviewed.
+
+Suites that log in repeatedly can raise the limits with `tests/stack/stack.sh up --file tests/stack/relaxed-limits.yml`.
+
 ## Keycloak
 
 - `--features-disabled` lists unused features, including ones that are on by default. An unknown name stops the server

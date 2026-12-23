@@ -2,7 +2,7 @@
 # Per-environment bits live in /etc/caddy/env/{global,tls}.caddy, mounted by the compose overlay:
 #   dev            -> caddy/dev/   (`tls internal`, local CA)
 #   staging, prod  -> caddy/acme/  (ACME; contact email + CA from ACME_EMAIL / ACME_CA)
-# TODO(prod): planned hardening: Coraza WAF + OWASP CRS; CrowdSec bouncer; rate limits (per-IP on /auth/* and /oauth2/*);
+# TODO(prod): planned hardening: Coraza WAF + OWASP CRS; CrowdSec bouncer;
 #                   CDN/DDoS layer. Not yet implemented (decision pending).
 {
 	admin off
@@ -16,6 +16,14 @@
 		# We are the first and only hop: never trust client-supplied X-Forwarded-* (default, stated explicitly).
 		trusted_proxies static
 		strict_sni_host on # Host header must match the TLS SNI (blocks domain fronting)
+		max_header_size 64KB
+		# Slow or idle clients are disconnected.
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 2m
+			idle 2m
+		}
 	}
 }
 
@@ -49,8 +57,22 @@
 	request_header -Forwarded
 }
 
+# Rate limits, decided per client address by the `ratelimit` service (ratelimit/nginx.conf); argument: the class.
+# A request over the limit gets 429; if the service is unreachable the request fails with 502.
+(rate_limit) {
+	forward_auth ratelimit:8080 {
+		uri /check/{args[0]}?
+		header_up -Cookie
+		header_up -Authorization
+		header_up -Referer
+	}
+}
+
 {$PUBLIC_HOST}:{$PUBLIC_PORT} {
 	import /etc/caddy/env/tls.caddy
+	request_body {
+		max_size 1MB
+	}
 
 	# ---- 1. Host pin: anything but the public name is refused before routing.
 	@badhost not host {$PUBLIC_HOST}
@@ -95,6 +117,7 @@
 			respond @unlisted "not found" 404
 			@client_registration path /auth/realms/corroborate/clients-registrations*
 			respond @client_registration "not found" 404
+			import rate_limit auth
 			reverse_proxy keycloak:8080 {
 				header_up Host {host}
 				header_up X-Forwarded-Proto https
@@ -106,9 +129,12 @@
 
 	# ---- 5. oauth2-proxy endpoints: start, callback, sign_out, auth.
 	handle /oauth2/* {
-		request_header -Authorization
-		reverse_proxy oauth2-proxy:4180 {
-			header_up X-Forwarded-Proto https
+		route {
+			import rate_limit oauth2
+			request_header -Authorization
+			reverse_proxy oauth2-proxy:4180 {
+				header_up X-Forwarded-Proto https
+			}
 		}
 	}
 
@@ -116,6 +142,7 @@
 	handle /api/* {
 		# route{} keeps the steps in written order (otherwise Caddy runs forward_auth before respond).
 		route {
+			import rate_limit api
 			request_header -Authorization # the api authenticates via oauth2-proxy headers only; no bearer path
 			# State-changing methods need BOTH the custom header and the exact Origin.
 			@no_xrw {
