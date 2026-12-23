@@ -91,3 +91,30 @@ Staging and prod use ACME and need no exported CA.
 
 The oauth2-proxy alpine variant is used only because the distroless image has no shell or `wget` for a healthcheck.
 Other pin rationale is in [`design/06-operations.md`](design/06-operations.md) §9.
+
+## Keycloak database backup
+
+`scripts/backup-keycloak.sh` streams `pg_dump -Fc` from `keycloak-db` into `gpg` with a public key, so the host that
+takes backups needs no decryption key. The private key is kept off the server.
+
+```bash
+scripts/backup-keycloak.sh  --project corroborate --recipient-file backup-pub.asc --out /srv/backups
+scripts/restore-keycloak.sh --project corroborate --identity-home /path/to/gnupg --in /srv/backups/keycloak-<time>.dump.gpg
+```
+
+Staging and production add `--env-file` and both `-f` compose files. `--replace` is needed when the target database
+already has tables. A dump that fails to load leaves the existing database as it was.
+
+- The dump holds e-mail addresses, password hashes, second-factor secrets and realm signing keys.
+- It does not hold `secrets/`, the env file, Caddy's data (CA and certificates) or Valkey sessions. A restored realm
+  keeps the OIDC client secret and public address it was saved with, so the target needs the same
+  `oauth2_proxy_client_secret` and `PUBLIC_HOSTPORT`. The same applies to the realm SMTP password.
+- Stored Keycloak sessions are removed on restore; users log in again. Every other change made after the dump is lost,
+  including password changes, account deletions and account blocks. These need to be re-applied after a restore.
+- Restoring into a newer Keycloak migrates the schema on start. Restoring into an older one is not supported.
+- Encryption does not show who produced a file, and the `.sha256` detects damage only. Backups belong in storage that
+  only the operator can write to.
+- Not in place: scheduling, retention and rotation of old dumps, and an off-site copy.
+
+`tests/backup/test-backup-restore.sh` backs up one throwaway instance, restores into a second and logs in there with
+the original password. Its keys have no passphrase; a passphrase-protected key is not covered.
