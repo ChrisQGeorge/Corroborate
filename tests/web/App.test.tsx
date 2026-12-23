@@ -60,6 +60,16 @@ describe("app page (/app)", () => {
     expect(await screen.findByTestId("logged-in-banner")).toHaveTextContent("you are logged in as alice");
   });
 
+  it("links to the account console's signed-in devices screen", async () => {
+    stubLocation("/app");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ user: "alice" }), { status: 200 })));
+    render(<App />);
+    expect(await screen.findByTestId("sessions-link")).toHaveAttribute(
+      "href",
+      "/auth/realms/corroborate/account/account-security/device-activity",
+    );
+  });
+
   it("redirects to login on 401", async () => {
     const loc = stubLocation("/app");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 401 })));

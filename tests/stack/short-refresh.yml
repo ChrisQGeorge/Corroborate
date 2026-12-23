@@ -1,0 +1,4 @@
+services:
+  oauth2-proxy:
+    environment:
+      OAUTH2_PROXY_COOKIE_REFRESH: 5s

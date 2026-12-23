@@ -30,6 +30,10 @@ function Landing() {
 
 type State = { kind: "loading" } | { kind: "ok"; name: string } | { kind: "error" };
 
+// Keycloak's account console: lists the signed-in devices and ends all of their sessions. Application sessions end at
+// their next refresh.
+const SESSIONS_URL = "/auth/realms/corroborate/account/account-security/device-activity";
+
 function AppPage() {
   const [state, setState] = useState<State>({ kind: "loading" });
 
@@ -62,6 +66,9 @@ function AppPage() {
   return (
     <main>
       <p data-testid="logged-in-banner">{`Corroborate — you are logged in as ${state.name}`}</p>
+      <p>
+        <a data-testid="sessions-link" href={SESSIONS_URL}>Signed-in devices</a>
+      </p>
       <button data-testid="logout-button" onClick={() => window.location.assign(logoutUrl())}>
         Log out
       </button>

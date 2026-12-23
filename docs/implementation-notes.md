@@ -159,6 +159,9 @@ exercises them.
 - A reset link is accepted while it was issued after `resetNotBefore` minus 20 seconds. The margin covers sending the
   mail and stays below the 30 second cooldown between two reset mails.
 - Sensitive account actions ask for the password again when the last authentication is older than 5 minutes.
+- "Sign out all devices" in the account console ends every Keycloak session. The application holds no session code:
+  oauth2-proxy drops each of its sessions when the next refresh is refused, at most `cookie_refresh` (4 minutes) later.
+  It is not immediate, and oauth2-proxy has no back-channel logout receiver.
 - The proxy cookie lasts 90 days, the longest Remember Me session. Shorter Keycloak limits still apply, again at the
   next refresh.
 - A reset link opened in a browser other than the one that requested it sets the password without signing in.
