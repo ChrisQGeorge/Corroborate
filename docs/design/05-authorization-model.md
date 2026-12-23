@@ -86,3 +86,4 @@ An `.fga.yaml` model test file with assertions per role × action (OpenFGA CLI `
 ## Open issues
 
 - The lock rule in §1 note 1 is to be finalised in M1, together with the OpenFGA model test file (§3).
+- The model subtracts `blocked` only from `can_contribute`. Whether the review and moderation relations subtract it too is not decided; the planned test `test_blocked_reviewer_cannot_review` assumes they do.

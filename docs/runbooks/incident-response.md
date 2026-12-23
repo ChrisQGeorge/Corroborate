@@ -13,7 +13,7 @@ deployment; the **maintainer** owns the repository. One person may hold both.
 
 ## Sources of notice
 
-Alert mail ([`04` §4.1](../design/04-security-and-threat-model.md), [implementation notes](../implementation-notes.md)):
+Alert mail ([`06` §4.1](../design/06-operations.md), [implementation notes](../implementation-notes.md)):
 login-failure spikes, lockouts, privileged role grants, master-realm logins and audit configuration changes. Also
 private vulnerability reports ([SECURITY.md](../../SECURITY.md)) and scanner results. Nothing watches these outside
 alert mail and CI, so both need to reach a mailbox that is read.

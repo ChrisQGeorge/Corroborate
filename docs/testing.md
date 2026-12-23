@@ -10,10 +10,14 @@ web tests need Node.
 | API unit tests | `make test-api` (= `tests/scripts/test.sh`) |
 | Web typecheck, tests and build | `make test-web` |
 | Both | `make test-unit` |
-| Planned-feature (xfail) tests | `pytest -c tests/api/pytest.ini -m planned -rx tests` (add `--runxfail` to see why they fail) |
+| Planned-feature (xfail) tests | `pytest -c tests/api/pytest.ini -m planned -rx tests/api tests/edge` (add `--runxfail` to see why they fail) |
 | Edge suite | `make up-dev`, `tests/scripts/export-ca.sh`, `make test-edge` |
 | Edge suite with a session cookie (runs the cookie-dependent tests) | `EDGE_SESSION_COOKIE=name=value tests/scripts/test.sh --edge` |
 | Smoke login | `tests/scripts/seed-test-user.sh && tests/scripts/smoke-login.sh` |
+| Account behaviour, live | `tests/live/accounts/run.sh core\|recovery\|passkey\|timing` ([details](../tests/live/accounts/README.md)) |
+| Any other live file, on a new instance | `tests/stack/run-live.sh tests/stack/<file>` ([details](../tests/stack/README.md)) |
+| Encrypted backup and restore, live | `tests/backup/test-backup-restore.sh` |
+| Keycloak upgrade rehearsal | `tests/stack/upgrade-keycloak.sh` (needs full git history) |
 | All scanners and lint gates | `make static` (`FAIL_ON=LOW\|MEDIUM\|HIGH\|CRITICAL`; output in `$STATIC_OUT`, default `/tmp/corroborate-static`) |
 | One scanner | `make scan-pip scan-npm scan-osv scan-images lint-docker sast-bandit sast-semgrep secrets`, or `tests/scripts/static/run-all.sh --only <tool>` |
 | Render all three environments without starting a stack | `make compose-config` |
@@ -22,14 +26,34 @@ web tests need Node.
 
 - **API unit tests** (`tests/api/`) need no network and run during `docker build --target test`. The image builds
   from `./api`, so `tests/` is passed as a named build context (`--build-context tests=tests`).
-- **Config invariants** (`tests/config/`) check the Caddy, oauth2-proxy and Keycloak configuration and run through the
-  per-tool scripts `tests/scripts/static/caddy.sh`, `oauth2-proxy.sh` and `keycloak.sh`.
+- **Config invariants** (`tests/config/`) check the Caddy, oauth2-proxy, Keycloak, network and alerting configuration
+  through `tests/scripts/static/caddy.sh`, `oauth2-proxy.sh`, `keycloak.sh` and `compose.sh`. `test_ratelimit.py` and
+  `test_supply_chain.py` run with `pytest tests/config/<file>` (PyYAML needed for the latter).
 - **Edge suite** (`tests/edge/`) sends spoofed and hostile requests to the public edge of a running stack and fails
   if the edge is unreachable.
 - **Smoke test** (`tests/scripts/smoke-login.sh`) maps `corroborate.test` to `127.0.0.1` itself and verifies TLS
   against the exported CA. It checks unauthenticated and spoofed-header refusals, CSRF refusals, the SPA, login,
   `/api/me`, cookie attributes, logout from both sessions, and self-registration with email verification
   (`SMOKE_REGISTER=0` skips the last). Each registration run leaves a `smoke<hex>` user in Keycloak.
+- **Live suites** (`tests/stack/`, `tests/live/`, `tests/backup/`) build throwaway instances with their own project
+  name, ports, volumes and secrets, and remove them afterwards. Host requirements are in
+  [`tests/stack/README.md`](../tests/stack/README.md). Run each file or group on its own instance unless noted below.
+
+  | Area | File in `tests/stack/` | Extra compose override (`stack.sh --file`) |
+  |---|---|---|
+  | Administration not public | `test_edge_admin_live.py` (hardens `master`) | none |
+  | Rate and size limits | `test_edge_limits_live.py` | none (needs the shipped limits) |
+  | Network isolation | `test_network_isolation_live.py` | none |
+  | Account ids | `test_identity_live.py` | none |
+  | Keycloak version and features | `test_keycloak_version_live.py` | none |
+  | Permissions | `test_permissions_live.py` | `relaxed-limits.yml` |
+  | Passkey rules | `test_mfa_live.py` | `relaxed-limits.yml`, `short-refresh.yml` |
+  | Realm settings, recovery, sessions | `test_realm_*_live.py` | `relaxed-limits.yml`, `short-refresh.yml` |
+  | Alerts (order matters) | `test_alerts_live.py` | `relaxed-limits.yml` |
+  | Secret rotation | `test_rotate_secrets_live.py` | none |
+
+  With an override: `tests/stack/stack.sh run --file tests/stack/relaxed-limits.yml -- tests/stack/run-live.sh tests/stack/<file>`.
+
 - **Web tests** (`tests/web/`) use Vitest and Testing Library.
 - **Static analysis** is described in [`tests/scripts/static/README.md`](../tests/scripts/static/README.md).
 
@@ -65,5 +89,7 @@ secrets are needed.
   up` from a second checkout on the same host recreates the first stack's containers. A second stack needs a
   different project name and different ports.
 - The registration path of the smoke test expects the mail link on `corroborate.test:8443`.
-- Passkey and TOTP enrolment are not automated.
+- Passkey enrolment in a real browser is covered with a virtual authenticator, not a hardware key.
+- The login and reset timing group is not part of the gate.
+- Staging and production are checked from rendered configuration only.
 - The semgrep registry rules are fetched at run time and need network access.

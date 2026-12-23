@@ -9,9 +9,9 @@ The module and function names are **proposals made by the tests**, not decisions
 
 Run: `tests/scripts/test.sh` (unit stage; planned tests run as xfail). Show them: `pytest -c tests/api/pytest.ini -m planned -rx tests`. See what they fail on today: add `--runxfail`.
 
-Totals: **134 tests, 277 cases**; 275 api cases run in the unit stage, 2 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
+Totals: **131 tests, 274 cases**; 272 run in the unit stage, 2 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
 
-Not covered by a test here because the repo's test image has no access to them (config, not code): Keycloak realm settings (refresh rotation, features-disabled list), Caddy rules (those are asserted live in `tests/edge/test_edge_headers.py` and `test_edge_spoof.py`), and the `.fga.yaml` model test from design 05 §3 (belongs with the future `authz/` directory).
+Configuration (Keycloak realm, Caddy rules, networks) is covered by real tests in `tests/config/` and the live suites, not by planned rows. Not covered yet: the `.fga.yaml` model test from design 05 §3 (belongs with the future `authz/` directory).
 
 | File | Test | Cases | Doc citation | Feature encoded |
 |---|---|---|---|---|
@@ -30,10 +30,7 @@ Not covered by a test here because the repo's test image has no access to them (
 | `api/planned/test_planned_authz.py` | `test_route_denies_when_openfga_unreachable` | 1 | `docs/design/04-security-and-threat-model.md` | §3.4: a route whose check cannot reach OpenFGA refuses and writes nothing |
 | `api/planned/test_planned_authz.py` | `test_revoked_role_takes_effect_on_next_request` | 1 | `docs/design/04-security-and-threat-model.md` | §3.5: decisions are not cached |
 | `api/planned/test_planned_authz.py` | `test_blocked_reviewer_cannot_review` | 3 | `docs/design/05-authorization-model.md` | §1: a blocked account cannot review |
-| `api/planned/test_planned_bff_sessions.py` | `test_logout_everywhere_revokes_both_stores` | 1 | `docs/design/04-security-and-threat-model.md` | §3.3: 'log out everywhere' = Keycloak user-session revocation + Valkey purge for that sub |
-| `api/planned/test_planned_bff_sessions.py` | `test_logout_everywhere_route_requires_identity` | 1 | `docs/design/04-security-and-threat-model.md` | §3.3: route POST /api/me/logout-everywhere requires an identity and the CSRF gate |
 | `api/planned/test_planned_bff_sessions.py` | `test_session_wide_logout_procedure_steps` | 1 | `docs/design/06-operations.md` | §7: session-wide logout = rotate cookie_secret + flush Valkey + revoke Keycloak sessions |
-| `api/planned/test_planned_bff_sessions.py` | `test_api_has_no_session_module_surface` | 1 | `docs/adr/0010-bff-sessions.md` | the api never mints, stores or validates tokens/sessions (no custom session code) |
 | `api/planned/test_planned_capture.py` | `test_file_upload_refused` | 1 | `docs/adr/0008-capture-dont-upload.md` | contributors submit URLs only; a file upload is refused |
 | `api/planned/test_planned_capture.py` | `test_only_http_urls` | 6 | `docs/adr/0008-capture-dont-upload.md` | only public http(s) URLs; no file:, ftp:, data: or offline sources |
 | `api/planned/test_planned_change_requests.py` | `test_legal_transitions` | 8 | `docs/design/03-contribution-and-review.md` | §3 CR state machine |
@@ -162,3 +159,11 @@ Retired on 2026-12-22 because ADR-0014 contradicts them: the server does not cap
 
 Replaced rather than retired: `test_ssrf_private_ranges_refused` and `test_ssrf_dns_rebinding_and_redirects` guarded a capture step that no longer exists. The same guard, in one shared outbound function, applies to the liveness check, the fetcher and the archive request: `test_non_public_addresses_refused`, `test_mixed_answers_refused`, `test_connects_to_the_checked_address`, `test_redirect_to_private_address_is_not_followed`, `test_trusted_host_resolving_to_private_address_is_refused`.
 
+Retired on 2026-12-22 with the account work:
+
+| Test (formerly) | Reason | Now covered by |
+|---|---|---|
+| `api/planned/test_planned_bff_sessions.py::test_logout_everywhere_revokes_both_stores` | required the api to purge Valkey and call Keycloak, contrary to ADR-0010 | `stack/test_realm_sessions_live.py::test_sign_out_all_devices_ends_every_application_session` |
+| `api/planned/test_planned_bff_sessions.py::test_logout_everywhere_route_requires_identity` | the api has no such route; the account console provides the action | the same test |
+| `api/planned/test_planned_bff_sessions.py::test_api_has_no_session_module_surface` | became a real test | `api/planned/test_planned_bff_sessions.py::test_api_has_no_session_or_token_code` |
+| `edge/test_edge_planned_bff.py::test_logout_invalidates_server_session` | became a real test | `live/accounts/test_session_live.py::test_replayed_cookie_dead_after_logout` |
