@@ -84,7 +84,7 @@ OWASP guidance used throughout: [OWASP LLM Top 10](https://genai.owasp.org/llm-t
 | Id | Implemented | Difference from plan / planned |
 |---|---|---|
 | AIR-01 | `deps-exist.sh` (`deps_exist.py`, offline unit tests); FAIL on 404 / git-url / bad allow-list entry. **Mutation-proved** | New-package age threshold is 90 days (plan said 30) and is WARN; typosquat distance is WARN; not restricted to the diff vs main |
-| AIR-02 | gitleaks (existing) + semgrep `air-02-secret-default` + pytest `test_air_02_*` | No custom gitleaks rules for `client_secret`/`cookie_secret` literals; covered by pytest `test_air_13_no_literal_secrets_in_cfg` and realm placeholder test instead |
+| AIR-02 | gitleaks (history of the checked-out commit, default rules only) + semgrep `air-02-secret-default` + pytest `test_air_02_*` | No custom gitleaks rules for `client_secret`/`cookie_secret` literals; covered by pytest `test_air_13_no_literal_secrets_in_cfg` and realm placeholder test instead |
 | AIR-03 | ruff S501/S504, semgrep packs, pytest `test_air_03_*` (Caddy + oauth2-proxy) | No custom semgrep rule `air-03-*` (the pytest pair replaces it) |
 | AIR-04 | semgrep `air-04-cors-wildcard`, `air-04-fetch-credentials-wildcard`, pytest `test_air_04_*`. **Mutation-proved (semgrep)** | none |
 | AIR-05, 07, 08 | ruff S/B/BLE/TRY, bandit, semgrep packs; ruff and mypy now clean | none |
@@ -119,7 +119,7 @@ Each section is self-contained. "Stack" says where it could show up here; "Caugh
 ### AIR-02 Hardcoded secrets
 - **Source:** [GitGuardian 2025](https://www.gitguardian.com/state-of-secrets-sprawl-report-2025)
 - **Stack:** `.env` examples, compose `environment:` blocks, `oauth2-proxy.cfg` (which says no secrets live there), realm JSON (`secret` fields, SMTP password), test fixtures, `caddy-root-ca.crt` neighbours.
-- **Caught by:** gitleaks (already in `run-all.sh` with `.gitleaks.toml`). Add custom gitleaks rules for `client_secret`/`cookie_secret` literals in `oauth2-proxy.cfg` and a non-`${...}` `secret` in `keycloak/realm-corroborate.json`. Off-the-shelf covers the rest.
+- **Caught by:** gitleaks (already in `run-all.sh` with `.gitleaks.toml`). `gitleaks.sh` scans the history of the checked-out commit, so a value removed in a later commit is still found; uncommitted files and other branches are not scanned, inline `gitleaks:allow` comments are honoured, and detection is limited to the default rules (a secret that matches none passes). A failed or empty scan exits 2; `test_scan_gates.py` plants a token to check that it is found. Not built: custom gitleaks rules for `client_secret`/`cookie_secret` literals in `oauth2-proxy.cfg` and a non-`${...}` `secret` in `keycloak/realm-corroborate.json`. Off-the-shelf covers the rest.
 
 ### AIR-03 TLS verification disabled
 - **Source:** [CWE-295](https://cwe.mitre.org/data/definitions/295.html)
@@ -139,7 +139,7 @@ Each section is self-contained. "Stack" says where it could show up here; "Caugh
 ### AIR-06 New route without authn/authz (BOLA / BFLA)
 - **Source:** [OWASP API1:2023 BOLA](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) (also API5 [BFLA](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/))
 - **Stack:** `api/app/main.py`. `/api/me` uses `Depends(current_user)`. A new `@app.get("/api/evidence/{id}")` written without the dependency would still be authenticated at the edge, but would have no ownership/role check: forward_auth only proves "logged in". Also a route outside `/api/*` is unreachable from Caddy today, but an assistant may add `@app.get("/admin")` and a Caddy `handle` for it.
-- **Caught by (custom):** `test_air_06_every_route_authenticated`: import `app.main.app`, walk `app.routes`; every route except an explicit allow-list (`/healthz`) must have `current_user` (or a named successor dependency) in its dependant tree; and every path must start with `/api/` or be on the allow-list. Semgrep `air-06-route-without-auth`: a FastAPI route decorator on a function whose params lack `Depends(current_user|require_*)`. When roles land, a second test requires that every route taking an `{id}` path param also depends on an ownership/role dependency. The allow-list lives in `tests/api/test_ai_guards.py` with reasons.
+- **Caught by (custom):** `test_air_06_every_route_authenticated`: import `app.main.app`, walk `app.routes`; every route except an explicit allow-list (`/healthz`) must have `current_user` (or a named successor dependency) in its dependant tree; and every path must start with `/api/` or be on the allow-list. Semgrep `air-06-route-without-auth`: a FastAPI route decorator on a function whose params lack `Depends(current_user|require_*)`. When roles land, a second test requires that every route taking an `{id}` path param also depends on an ownership/role dependency. The allow-list is the set of public rows of `tests/api/access_matrix.py`, each with a reason. Every route also declares an access rule (`app.access`) and has a row there naming each role (`tests/api/test_access_matrix.py`).
 
 ### AIR-07 Unsafe deserialization, eval, shell
 - **Source:** [CWE-502](https://cwe.mitre.org/data/definitions/502.html)
@@ -169,7 +169,7 @@ Each section is self-contained. "Stack" says where it could show up here; "Caugh
 ### AIR-12 Trusting X-Forwarded-* and identity headers
 - **Source:** [CWE-348](https://cwe.mitre.org/data/definitions/348.html)
 - **Stack:** `auth.py` trusts `x-auth-request-user`; that holds only because Caddy strips and re-sets it and nothing else can reach the api. Failure modes: uvicorn `--forwarded-allow-ips="*"` or `--proxy-headers` added to the CMD; Caddy `trusted_proxies` widened from `static`; the api publishing a port; `oauth2-proxy.cfg` `reverse_proxy = true` with a wider `trusted_proxy_ips`; a new route reading `X-Forwarded-For` for rate limiting or logging; the `request_header -X-...` strip list losing an entry; a second place that sets `X-Auth-Request-*`.
-- **Caught by (custom):** `test_air_12_header_trust` greps `api/app` for `x-forwarded`, `x-real-ip`, `forwarded` reads; semgrep `air-12-forwarded-header-read`; Caddyfile test that `trusted_proxies static` is present, that `request_header -X-Auth-Request-User` and `-X-Auth-Request-Email` strips exist, and that `copy_headers` lists exactly the two allowed headers; Dockerfile test that the uvicorn CMD has no `--forwarded-allow-ips` and no `--proxy-headers`. Runtime proof stays in `tests/edge/test_edge_spoof.py`.
+- **Caught by (custom):** `test_air_12_header_trust` greps `api/app` for `x-forwarded`, `x-real-ip`, `forwarded` reads; semgrep `air-12-forwarded-header-read`; Caddyfile test that `trusted_proxies static` is present, that `request_header -X-Auth-Request-User` and `-X-Auth-Request-Email` strips exist, and that `copy_headers` lists exactly the three allowed headers, none renamed; Dockerfile test that the uvicorn CMD has no `--forwarded-allow-ips` and no `--proxy-headers`. Runtime proof stays in `tests/edge/test_edge_spoof.py`.
 
 ### AIR-13 JWT alg none / verification off
 - **Source:** [CWE-347](https://cwe.mitre.org/data/definitions/347.html)

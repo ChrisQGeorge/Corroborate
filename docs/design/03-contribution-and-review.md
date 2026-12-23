@@ -2,7 +2,8 @@
 
 - Status: Draft v0.1
 - Date: 2026-12-18
-- Parent: SDD D4–D6, D9, D11, FR-20..28
+- Parent: SDD D4–D6, D9, D11, D15, FR-9, FR-20..28
+- Revised: 2026-12-22 (ADR-0014)
 
 ## Purpose and scope
 
@@ -10,7 +11,7 @@ This document defines how data is contributed, validated, reviewed, merged and m
 
 ## Requirements
 
-The workflow serves the following requirements, defined in the SDD: D4, D5, D6, D9, D11, FR-5, FR-7 and FR-20 to FR-28.
+The workflow serves the following requirements, defined in the SDD: D4, D5, D6, D9, D11, D15, FR-5, FR-7, FR-9 and FR-20 to FR-28.
 
 ## 1. Model in one paragraph
 All edits happen on a **change request (CR)**, which is a Dolt branch created from `main`. The contributor edits through the app UI. Automated validation runs on every save. When submitted, the CR is routed to reviewers by the scopes it touches. Approval is followed by a merge into `main` (Dolt three-way merge, row/cell level). Nobody runs git; nobody sees raw commit history. The public sees a curated changelog per object. [Accepted]
@@ -46,7 +47,7 @@ approved ──(main moved, conflict)──▶ draft (conflicts must be resolved
 On every push and before merge, a validation run against the CR head:
 1. Schema version matches `main`.
 2. Invariants I1–I8 from `01-data-model.md`.
-3. Every new or changed pointer resolves (or is marked as an accepted page-level pointer).
+3. Every new or changed trusted-source pointer resolves (or is marked as an accepted page-level pointer). Other pointers are well-formed links; no content is read, and a dead or unknown link is a warning to reviewers, not a failure.
 4. Premise DAG has no cycles; impact preview: which statuses would change on merge.
 5. Diff size limits (soft): >200 changed rows requires a moderator to acknowledge (anti-vandalism, anti-dump).
 6. Advisory lints: PII patterns, non-neutral wording (a word list of verdict terms such as "guilty", "trafficked", "abused" in *paraphrase* fields → reviewer attention, not a block).
@@ -64,7 +65,7 @@ The scopes a CR touches are derived from the changed rows (entities, events → 
 - Neutral wording; no verdicts; no amplification of private persons beyond what the source states.
 
 ## 7. Catalog review
-State machine: `proposed → approved | changes_requested | rejected`, and `approved → rejected` (after-the-fact rejection, D11). The checklist is in data model `catalog_review.checklist`. Rejection after approval triggers **impact analysis**: every dependent statement, event, relationship and inference gets status `broken` and enters the re-review queue for its scope [Accepted].
+For an item outside the trusted-source list the reviewer opens the link: the application has not read it (ADR-0014). For a trusted-source item the reviewer confirms the exact version being pinned, and is offered a link to an earlier Wayback copy for comparison. An approved item whose cited passage changes is shown as "source changed, awaiting re-validation"; its dependants follow the cascade below until a reviewer approves a new pin or rejects it (design 02 §6). State machine: `proposed → approved | changes_requested | rejected`, and `approved → rejected` (after-the-fact rejection, D11). The checklist is in data model `catalog_review.checklist`. Rejection after approval triggers **impact analysis**: every dependent statement, event, relationship and inference gets status `broken` and enters the re-review queue for its scope [Accepted].
 
 ## 8. Locks, talk pages, forks
 - **Lock** a scope (entity, timeline, catalog item): reason and expiry required, visible on the page. Locked scopes refuse CRs from non-moderators; open CRs touching them are frozen [Accepted].
@@ -78,6 +79,15 @@ State machine: `proposed → approved | changes_requested | rejected`, and `appr
 
 ## 10. Abuse and escalation
 Report → moderator queue (SLA targets in operations). Categories: privacy (doxxing, victim identification), defamation, copyright, CSAM (immediate takedown + legal reporting path), spam, harassment. Repeat offenders: rate limits → contributor suspension (Keycloak disable) → ban. Every moderator action goes to the audit log.
+
+## 11. Flags on approved items
+The application cannot tell whether a page supports a claim, and outside the trusted-source list it does not read the page at all, so readers report it (FR-9).
+- Any account can flag an approved item. [Accepted]
+- Reason codes: link does not support the claim · dead · malicious · other. [Proposed]
+- Flags are limited per account and per item: one open flag per account per item. [Proposed]
+- When open flags from enough distinct accounts reach a threshold, the item returns to the review queue and is shown as under re-review. It is not rejected or removed automatically. A moderator can act on a single flag, and a malicious-link flag is shown to moderators at once. The threshold value is configuration. [Proposed]
+- Neither the account that raised a flag nor the author of the item can resolve it. [Proposed]
+- A reviewer upholds the flag, which rejects the item with the cascade of §7, or dismisses it with a reason. [Proposed]
 
 ## Open issues
 

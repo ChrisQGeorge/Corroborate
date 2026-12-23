@@ -9,6 +9,8 @@ Off-the-shelf, self-hosted identity was required. Zitadel had three critical (9.
 ## Decision
 Keycloak 26.6.x+ with Authorization Services, SAML, ROPC, token exchange, JWT grant and IdP linking disabled. Passkeys + TOTP, email verification, no phone. Realm as code.
 
+Amendment 2026-12-22: the deployed version is 26.8.4. Keycloak is built locally from the pinned image with a password list and a small event extension; TOTP and passkey rules are in design 04 §3.2.
+
 ## Consequences
 Heavier (JVM). A well-understood attack surface with a large user base and Red Hat backing.
 

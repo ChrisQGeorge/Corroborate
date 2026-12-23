@@ -9,7 +9,7 @@ The default run is everything; CI runs the lint subset (`.github/workflows/lint.
 Exit 0 clean at threshold, 1 findings >= `--fail-on` (default HIGH), 2 tool error. Each script appends a markdown
 table (finding -> installed -> FIXED-IN -> suggested action) to `$GITHUB_STEP_SUMMARY`, or prints it. Raw JSON: `$STATIC_OUT` (default `/tmp/corroborate-static`).
 Config at repo root: `.hadolint.yaml`, `.gitleaks.toml`, `.semgrepignore`, `.trivyignore` (every ignore needs `reason:` + `expires:`; `check-ignores.sh` enforces it).
-gitleaks needs full history (`fetch-depth: 0` in CI). semgrep pulls its rules (p/python, p/typescript, p/react, p/security-audit) from the registry at run time.
+gitleaks scans the history of the checked-out commit and needs all of it (`fetch-depth: 0` in CI; a shallow clone is a tool error). semgrep pulls its rules (p/python, p/typescript, p/react, p/security-audit) from the registry at run time.
 
 `deps-exist.sh` (AIR-01): hallucinated/slopsquatted dependency gate, pinned python image, stdlib `deps_exist.py`.
 FAIL (exit 1): name 404s on PyPI/npm, git/url dependency, bad or expired `deps-allowlist.txt` entry (a 404 can never be allowlisted).
@@ -40,6 +40,6 @@ Ruff/mypy pins sit at the top of their scripts until `lib.sh` absorbs them.
 | `checkov`, `trivy-config` | compose/Dockerfile misconfig: floating tags, root, ports, caps | 10 11 23 |
 | `pytest-guards` | `tests/api/test_ai_guards.py` in the api test image: route auth walk, CORS, TrustedHost, docs/debug, error leak, header trust, secret defaults | 04 06 09 12 21 |
 
-Exit contract per step (and for the runner, worst wins): 0 clean, 1 findings, 2 tool error. Examples: `run-all.sh --only caddy,keycloak`, `--only pytest-guards`.
+Exit contract per step (and for the runner, worst wins): 0 clean, 1 findings, 2 tool error. A scanner that fails or returns something other than its report is a tool error; `python3 -I -m unittest discover -s tests/scripts/static -p 'test_scan_gates.py'` checks this and that a planted token is found (`make test-scan-gates`, also a step of `static.yml`; needs git and docker). Examples: `run-all.sh --only caddy,keycloak`, `--only pytest-guards`.
 Known-gap `xfail`s in `tests/config/` carry a reason and an `expires` date; they turn into failures after expiry.
 Workflow YAML is checked with `docker run --rm -v "$PWD:/r:ro" -w /r rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667`.

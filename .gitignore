@@ -1,0 +1,22 @@
+# secrets and generated material
+.env
+.env.*
+!.env.example
+!.env.staging.example
+!.env.prod.example
+secrets/*
+!secrets/README.md
+!secrets/secrets.example
+caddy-root-ca.crt
+*.pem
+*.key
+# build / deps
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# local data volumes / dumps
+data/
+volumes/

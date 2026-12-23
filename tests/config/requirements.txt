@@ -1,0 +1,7 @@
+# Pinned (resolved 2026-12-21 in the python:3.13-slim image used by tests/scripts/static/lib.sh). Plain python 3.11+ also works (tomllib).
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+PyYAML==6.0.5

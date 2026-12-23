@@ -1,0 +1,37 @@
+# AI-code failure-mode gates (docs/design/08-ai-code-risks.md): ruff, mypy --strict, eslint security, semgrep (+ custom air-NN rules and
+# their fixtures), deps-exist, Caddy / oauth2-proxy / Keycloak config guards, checkov, trivy config, api pytest guards.
+# One entry point: tests/scripts/static/run-all.sh --only ... (docker-only, images pinned by digest). The full scanner sweep stays in static.yml.
+name: lint
+on:
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ["docs/**", "**/*.md"]
+  push:
+    branches: [main, ai-assisted]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lint-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STATIC_OUT: ${{ github.workspace }}/lint-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: AI-code lint gates
+        run: tests/scripts/static/run-all.sh --only ruff,mypy,eslint,semgrep,semgrep-test,deps-exist,caddy,oauth2-proxy,keycloak,checkov,trivy-config,pytest-guards
+      - name: keep raw output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-${{ github.run_id }}
+          path: lint-out/
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,8 +1,5 @@
 # Corroborate
 
-> Source code is on the [`ai-assisted`](https://github.com/ChrisQGeorge/Corroborate/tree/ai-assisted) branch. This branch
-> holds the design documentation; the setup and test commands below apply to that branch.
-
 Corroborate is a collaborative evidence-linking and timeline platform for public records. It connects time-stamped
 statements from investigative files with independent public records that corroborate, contradict or contextualise
 them, and keeps each connection as a permanent, citable, peer-reviewed object. It points into sources and does not
@@ -31,12 +28,14 @@ Security-relevant functions use off-the-shelf components; the project's own code
 |---|---|---|---|
 | caddy | caddy 2.11.9 (alpine) | TLS edge, Host pinning, header scrubbing, CSRF gate, `forward_auth` | configuration only (`caddy/`) |
 | oauth2-proxy | oauth2-proxy v7.15.6 (alpine) | OIDC code + PKCE client, session cookie, sessions in Valkey | configuration only (`oauth2-proxy/`) |
-| keycloak | Keycloak 26.6.4 | identity, MFA and passkeys, registration, mail verification | configuration only (`keycloak/`) |
+| keycloak | Keycloak 26.8.4 | identity, MFA and passkeys, registration, mail verification | realm file, password list and a small event extension (`keycloak/`) |
 | keycloak-db | PostgreSQL 17.12 (alpine) | Keycloak storage | none |
 | valkey | Valkey 9.2.2 (alpine) | revocable session store | none |
+| ratelimit | nginx-unprivileged 1.31.11 | per-address rate limits, asked by the edge | configuration only (`ratelimit/`) |
+| victorialogs, vmalert, alertmanager | VictoriaLogs 1.56.0, vmalert 1.159.0, Alertmanager 0.35.1 | account events, alert rules, alert mail | rules and templates (`alerting/`) |
 | mailpit | Mailpit v1.35.1 | development SMTP sink and web UI (dev only) | none |
-| api | Python 3.13 slim, FastAPI | `GET /api/me`; trusts identity headers from the proxy hop only | `api/` |
-| web | nginx-unprivileged 1.31.7, Vite + React | static landing page and `/app` placeholder; no token in the browser | `web/` |
+| api | Python 3.13 slim, FastAPI | `GET /api/me`; identifies an account by the Keycloak `sub` from the proxy hop | `api/` |
+| web | nginx-unprivileged 1.31.11, Vite + React | static landing page and `/app` placeholder; no token in the browser | `web/` |
 
 OpenFGA (authorization) and Dolt (versioned data) are part of the design and appear as TODO entries in
 `docker-compose.yml`. Compose consists of a base file plus one overlay each for dev, staging and prod; see
@@ -60,7 +59,11 @@ scripts/init-secrets.sh                # creates .env and secrets/dev/ with rand
 docker compose up -d --build
 tests/scripts/seed-test-user.sh        # creates the test user
 tests/scripts/export-ca.sh             # writes ./caddy-root-ca.crt
+scripts/harden-master-realm.sh         # secures the Keycloak master realm
 ```
+
+After the last command, log in to the admin console at once: the first login enrols its second factor. On a checkout
+with an older `.env`, run `scripts/init-secrets.sh` again before `up`.
 
 Trust `caddy-root-ca.crt` so the browser accepts the development certificate:
 
@@ -78,10 +81,11 @@ before trusting it system-wide.
 | URL | Content |
 |---|---|
 | https://corroborate.test:8443 | the application (landing page, Log in / Register, `/app` after login) |
-| https://corroborate.test:8443/auth/ | Keycloak (admin console at `/auth/admin/`; bootstrap credentials `KC_ADMIN` / `KC_ADMIN_PASSWORD` in `.env`) |
+| https://corroborate.test:8443/auth/realms/corroborate/account/ | the user's Keycloak account console |
+| http://localhost:8180/auth/admin/ | Keycloak admin console (loopback only, port `KC_OPS_PORT`; bootstrap credentials `KC_ADMIN` / `KC_ADMIN_PASSWORD` in `.env`) |
 | http://localhost:8025 | Mailpit, which catches all outgoing mail (development only, plain HTTP) |
 
-Only ports 8443 (Caddy) and 8025 (Mailpit) are published. Mailpit binds to all interfaces by default; set
+Ports 8443 (Caddy) and 8025 (Mailpit) are published, plus 8180 (administration) on the loopback address only. Mailpit binds to all interfaces by default; set
 `MAILPIT_BIND=127.0.0.1` in `.env` to keep it local. Requests to `https://localhost:8443` or an IP address are
 refused, because the Host header must match the TLS SNI and equal `corroborate.test`.
 
@@ -94,9 +98,12 @@ through the Keycloak form to `/app`; **Log out** ends both the proxy session and
 
 Passkeys and TOTP are set up in the account console
 (`https://corroborate.test:8443/auth/realms/corroborate/account/`, **Account security → Signing in**). Passkeys use
-the RP ID `corroborate.test`, with user verification and a resident key required. These flows are not covered by the
-headless smoke test, and the default browser flow is not customised; if the login page offers no passkey option,
-the flow configuration is the place to change.
+the RP ID `corroborate.test`, with user verification and a resident key required. They are optional for ordinary
+accounts; accounts with the `moderator` or `admin` role sign in by passkey only
+([how to grant the role](docs/implementation-notes.md#passkey-for-moderator-and-admin)).
+
+A database created by an earlier version keeps its old realm settings, because the realm file is imported only when
+the realm does not exist ([environments](docs/environments.md#realm-changes-and-an-existing-database)).
 
 ## Tests
 
@@ -107,26 +114,40 @@ make test-web      # web typecheck, tests and build
 make static        # all static scanners
 ```
 
-Edge and smoke tests run against a live stack. Details are in [`docs/testing.md`](docs/testing.md).
+Edge, smoke, account, alert and backup tests run against live stacks, mostly isolated ones. Details are in [`docs/testing.md`](docs/testing.md).
 
-## Security model
+## Security model and hardening
 
 - **Edge.** Caddy rejects any Host other than the public name (421) and enforces `strict_sni_host`. Client-supplied
   `X-Forwarded-*`, `Forwarded`, `X-Real-Ip` and `X-Auth-Request-*` headers are stripped before Caddy sets its own.
-  oauth2-proxy runs with `--reverse-proxy` only because Caddy is the sole hop.
+  Login, registration, reset, `/oauth2` and `/api` requests are rate limited per client address; request size and
+  time are bounded.
+- **Administration.** The public listener serves only the application realm and static resources under `/auth`. The
+  admin console and `master` realm are reachable only on the host's loopback address (an SSH tunnel from elsewhere).
 - **Authentication.** Path routing at Caddy decides authentication. There are no `skip-auth-*` rules, no
   `trusted_ips` and no API-route bypass.
+- **Accounts.** Verified e-mail, 12+ character passwords checked against a breached-password list, temporary lockout
+  after 5 failures, short single-use reset links, re-authentication for sensitive changes, notices of credential and
+  address changes, and passkey-only sign-in for moderator and admin accounts.
 - **BFF sessions.** The browser never holds a token. The cookie `__Host-corroborate` (Secure, HttpOnly,
-  SameSite=Lax, Path=/, no Domain) is an opaque id; the session lives in Valkey and is revocable, and logout destroys
-  it. Access tokens last 5 minutes, refresh tokens rotate with revocation on reuse, and Remember Me gives 30-day SSO.
+  SameSite=Lax, Path=/, no Domain) is an opaque id; the session lives in Valkey, and logout destroys it. Access tokens
+  last 5 minutes and refresh tokens rotate with revocation on reuse. "Sign out all devices" takes effect within 4
+  minutes.
 - **CSRF.** SameSite=Lax, and Caddy refuses `POST`/`PUT`/`PATCH`/`DELETE` on `/api/*` (403) without
   `X-Requested-With` and a matching `Origin`, before `forward_auth`.
-- **API identity.** The API receives exactly `X-Auth-Request-User` (the Keycloak username) and
-  `X-Auth-Request-Email`, copied from the oauth2-proxy auth response. It sits on an `internal: true` network and is
-  not published.
+- **API identity.** The account is the Keycloak `sub` in `X-Auth-Request-User`; username and e-mail are display only.
+  Every route declares an access rule. Only authentication is enforced; there are no roles in the API yet.
+- **Networks.** One container network per link; only the edge can reach the API, and only Keycloak its database.
+- **Alerts.** Login-failure spikes, lockouts, privileged grants, `master` logins and audit configuration changes are
+  mailed to `ALERT_EMAIL_TO`.
+- **Backups.** Manual, encrypted backup and tested restore of the Keycloak database.
 - **Container hardening.** `no-new-privileges`, `cap_drop: ALL`, non-root where the image allows, read-only root
-  filesystem with tmpfs, healthchecks, images pinned by tag and digest, secrets delivered as files. Exceptions are
-  listed in the [implementation notes](docs/implementation-notes.md#hardening-exceptions).
+  filesystem with tmpfs, images pinned by tag and digest, secrets delivered as files. Exceptions are listed in the
+  [implementation notes](docs/implementation-notes.md#hardening-exceptions).
+
+To report a vulnerability see
+[`SECURITY.md`](SECURITY.md). Runbooks: [incident response](docs/runbooks/incident-response.md),
+[secret rotation](docs/runbooks/secret-rotation.md), [release signing](docs/runbooks/release-signing.md).
 
 The full model is in [`docs/design/04-security-and-threat-model.md`](docs/design/04-security-and-threat-model.md).
 
@@ -155,16 +176,14 @@ These follow a review of 2026 advisories.
 
 ## Not production ready: planned hardening
 
-- Real domain and DNS with ACME certificates, a long HSTS lifetime and a preload decision. Passkeys bind to the RP
-  ID, so changing the domain invalidates them.
-- Access restrictions for the identity provider's administration endpoints, removal of the bootstrap grant used by
-  admin scripts, and a documented policy on who may register and log in.
-- A web application firewall (Coraza with the OWASP Core Rule Set), CrowdSec, rate limits, request size limits and a
-  CDN or DDoS front.
+- Real domain and DNS with ACME certificates, a staging and production boot, and an HSTS preload decision. Passkeys
+  bind to the RP ID, so changing the domain invalidates them.
+- Roles and authorisation in the API, per-account rate limits and a documented policy on who may register.
+- A web application firewall (Coraza with the OWASP Core Rule Set), CrowdSec and a CDN or DDoS front.
 - Real SMTP with SPF, DKIM and DMARC.
 - An optimised Keycloak image so its root filesystem can be read-only, and a passkey-first login flow.
-- Refreshing base images, with automated dependency and digest updates.
-- A secret store for production values, backups with a restore drill, and SBOM generation and signing.
+- TLS between containers, a secret store for production values, backup scheduling and an off-site copy, and published
+  signed images with an SBOM (the workflow exists and has never run).
 
 ## Roadmap
 
@@ -186,8 +205,8 @@ Cross-cutting work:
 - [ ] A production release process with automated testing and hardening checks (TLS requirement settings, security
       headers). Proposed in [design 07](docs/design/07-ci-cd-pipeline.md).
 - [ ] A production readiness review of the whole application.
-- [ ] Automated CVE remediation in CI/CD. Detection and fixed-version reporting exist (`static.yml`); automated update
-      proposals are not configured.
+- [ ] Automated CVE remediation in CI/CD. Detection and fixed-version reporting exist (`static.yml`); update proposals
+      are configured (`.github/dependabot.yml`) and take effect once on the default branch.
 
 ## Documentation
 
@@ -197,3 +216,4 @@ Cross-cutting work:
 - [Testing](docs/testing.md)
 - [Implementation notes](docs/implementation-notes.md)
 - [Open issues](docs/design/OPEN-DECISIONS.md)
+- [Security policy](SECURITY.md)

@@ -1,0 +1,8 @@
+# Curated list of very popular PyPI names (normalised) used for typosquat distance checks. Offline, no pinned top-N feed exists.
+requests urllib3 numpy pandas setuptools wheel pip boto3 botocore certifi idna charset-normalizer six python-dateutil pyyaml cryptography
+typing-extensions packaging pytest click flask django fastapi starlette uvicorn pydantic pydantic-core pydantic-settings sqlalchemy jinja2
+markupsafe werkzeug attrs aiohttp httpx httpcore h11 anyio sniffio scipy matplotlib pillow lxml beautifulsoup4 psycopg2 psycopg2-binary
+redis celery gunicorn pluggy iniconfig pygments rich tqdm colorama jsonschema protobuf grpcio openai anthropic langchain tensorflow torch
+transformers scikit-learn black flake8 mypy ruff isort coverage tox virtualenv docker kubernetes paramiko pyjwt python-dotenv python-multipart
+alembic asyncpg aiofiles orjson ujson msgpack tornado websockets httptools uvloop watchfiles email-validator annotated-types
+opentelemetry-api opentelemetry-sdk sentry-sdk bandit semgrep pip-audit

@@ -1,0 +1,23 @@
+# Edge suite: an isolated copy of the development stack inside the runner (tests/stack/README.md) with throwaway
+# secrets: seed user, smoke login, edge tests, teardown. Nothing is deployed and no repository secret is needed.
+name: edge
+on:
+  pull_request:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: edge-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  edge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: smoke login and edge tests on an isolated instance
+        run: make test-edge-stack

@@ -1,0 +1,48 @@
+# gitleaks config (tests/scripts/static/gitleaks.sh). Extends the default ruleset; allowlist ONLY clearly fake example values.
+title = "corroborate"
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "clearly-fake example/placeholder files and values"
+paths = [
+  '''(^|/)\.env\.(example|staging\.example|prod\.example)$''',
+  '''(^|/)secrets/(README\.md|secrets\.example)$''',
+]
+regexes = [
+  '''(?i)(changeme|change-me|example|placeholder|dummy|not-a-real|REPLACE_ME)''',
+]
+
+[[allowlists]]
+description = "false positive: Compose database URL"
+condition = "AND"
+regexTarget = "line"
+paths = ['''(^|/)docker-compose\.yml$''']
+regexes = ['''--db-url=jdbc:postgresql://keycloak-db:5432/keycloak''']
+
+[[allowlists]]
+description = "false positive: image pin table"
+condition = "AND"
+regexTarget = "line"
+paths = ['''(^|/)docs/design/06-operations\.md$''']
+regexes = ['''quay\.io/oauth2-proxy/oauth2-proxy:v[0-9.]+-alpine''']
+
+[[allowlists]]
+description = "false positive: linter list"
+condition = "AND"
+regexTarget = "line"
+paths = ['''(^|/)tests/scripts/static/README\.md$''']
+regexes = ['''typescript-eslint recommended-type-checked''']
+
+[[allowlists]]
+description = "false positive: public oauth2-proxy image tag in a Markdown image table, three old commits"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+commits = [
+  "4b6a8db992edd90764434b90f90aa5aae2f5bbdf",
+  "aa50094c25a9c82b0512a38daa7955009171a8ab",
+  "152f82c74b03cec99f381d8aec27aeeca03babe1",
+]
+paths = ['''\.md$''']
+regexes = ['''auth2-proxy:v[0-9]+\.[0-9]+\.[0-9]+-alpine''']

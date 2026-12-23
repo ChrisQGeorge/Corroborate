@@ -1,0 +1,80 @@
+# DEV overlay (project `corroborate`, unchanged name so existing dev volumes keep working).
+# Everything dev-only lives here: Mailpit, `tls internal` (caddy/dev), .test hosts (from .env), secrets from .env
+# (mirrored to secrets/dev/ by scripts/init-secrets.sh; re-run it once when upgrading an older checkout),
+# the test user (seeded by tests/scripts/seed-test-user.sh; TEST_USER_PASSWORD exists only in .env).
+# Use: .env contains COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml (init-secrets.sh adds it), so plain
+# `docker compose up -d --build` works; or: docker compose -f docker-compose.yml -f docker-compose.dev.yml ...
+name: corroborate
+
+secrets:
+  # .env stays the single source for dev; scripts/init-secrets.sh mirrors these values into secrets/dev/ (gitignored)
+  # because compose cannot mount `environment:` secrets into read_only services.
+  kc_admin_password: {file: ./secrets/dev/kc_admin_password}
+  kc_seed_client_secret: {file: ./secrets/dev/kc_seed_client_secret}
+  kc_db_password: {file: ./secrets/dev/kc_db_password}
+  valkey_password: {file: ./secrets/dev/valkey_password}
+  oauth2_proxy_client_secret: {file: ./secrets/dev/oauth2_proxy_client_secret}
+  oauth2_proxy_cookie_secret: {file: ./secrets/dev/oauth2_proxy_cookie_secret}
+
+networks:
+  mail_net:            # keycloak and alertmanager to mailpit SMTP
+    internal: true
+  mail_ui: {}          # only to publish the mailpit UI port; nothing else joins it
+
+services:
+  caddy:
+    environment:
+      HSTS_VALUE: ${HSTS_VALUE:-max-age=86400}
+    ports:
+      - "${PUBLIC_PORT}:${PUBLIC_PORT}"
+      - "127.0.0.1:${KC_OPS_PORT:-8180}:8081"   # operator listener; the bind address is literal on purpose
+    volumes:
+      - ./caddy/dev:/etc/caddy/env:ro
+
+  keycloak:
+    environment:
+      KC_SMTP_HOST: mailpit
+      KC_SMTP_PORT: "1025"
+      KC_SMTP_FROM: noreply@${PUBLIC_HOST}
+      KC_SMTP_AUTH: ""
+      KC_SMTP_USER: ""
+      KC_SMTP_SSL: ""
+      KC_SMTP_STARTTLS: ""
+    depends_on:
+      mailpit: {condition: service_started}
+    networks: [mail_net]
+
+  api:
+    environment:
+      APP_ENV: dev
+
+  alertmanager:
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-ops@corroborate.test}
+      ALERT_SMTP_HOST: mailpit
+      ALERT_SMTP_PORT: "1025"
+      ALERT_SMTP_FROM: alerts@${PUBLIC_HOST}
+      ALERT_SMTP_REQUIRE_TLS: "false"   # mailpit, on an internal network
+    depends_on:
+      mailpit: {condition: service_started}
+    networks: [mail_net]
+
+  mailpit:
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      MP_MAX_MESSAGES: "500"
+    ports:
+      # DEV ONLY: unauthenticated inbox for everything the stack mails (verification links!). Not behind Caddy.
+      # Set MAILPIT_BIND=127.0.0.1 in .env if the LAN must not see it.
+      - "${MAILPIT_BIND:-0.0.0.0}:${MAILPIT_PORT:-8025}:8025"
+    networks: [mail_net, mail_ui]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

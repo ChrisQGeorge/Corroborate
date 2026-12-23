@@ -1,0 +1,19 @@
+{
+  "name": "corroborate-web-lint",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Lint-only toolchain, installed by tests/scripts/static/eslint.sh. Separate from web/package.json because typescript-eslint needs the typescript JS API (<6.1) and the web build uses TypeScript 7 (native, no JS API). typescript here is parser-only; the build's tsc is unchanged.",
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-no-unsanitized": "4.1.5",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-security": "4.2.1",
+    "globals": "17.15.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
+  }
+}

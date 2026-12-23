@@ -1,0 +1,212 @@
+# Corroborate edge. Path routing decides auth (no skip-auth rules anywhere).
+# Per-environment bits live in /etc/caddy/env/{global,tls}.caddy, mounted by the compose overlay:
+#   dev            -> caddy/dev/   (`tls internal`, local CA)
+#   staging, prod  -> caddy/acme/  (ACME; contact email + CA from ACME_EMAIL / ACME_CA)
+# TODO(prod): planned hardening: Coraza WAF + OWASP CRS; CrowdSec bouncer;
+#                   CDN/DDoS layer. Not yet implemented (decision pending).
+{
+	admin off
+	skip_install_trust # do not try to install the CA inside the container
+	auto_https disable_redirects # single HTTPS-only port; no :80 listener
+	# Any SNI we have no cert for (e.g. https://localhost:8443) is served the corroborate cert;
+	# the Host pin below then answers 421, so nothing but the pinned name ever reaches a backend.
+	default_sni {$PUBLIC_HOST}
+	import /etc/caddy/env/global.caddy
+	servers {
+		# We are the first and only hop: never trust client-supplied X-Forwarded-* (default, stated explicitly).
+		trusted_proxies static
+		strict_sni_host on # Host header must match the TLS SNI (blocks domain fronting)
+		max_header_size 64KB
+		# Slow or idle clients are disconnected.
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 2m
+			idle 2m
+		}
+	}
+}
+
+# Client-supplied identity and proxy headers, deleted by every listener before anything is forwarded.
+# X-Requested-With is deliberately NOT stripped: it is the SPA's CSRF custom header.
+# (Authorization is NOT stripped here: Keycloak's account and admin APIs use bearer tokens. Stripped below for api/oauth2/web.)
+(strip_client_headers) {
+	request_header -X-Forwarded-For
+	request_header -X-Forwarded-Host
+	request_header -X-Forwarded-Proto
+	request_header -X-Forwarded-Port
+	request_header -X-Forwarded-Server
+	request_header -X-Forwarded-Prefix
+	request_header -X-Forwarded-User
+	request_header -X-Forwarded-Email
+	request_header -X-Forwarded-Preferred-Username
+	request_header -X-Forwarded-Groups
+	request_header -X-Forwarded-Uri
+	request_header -X-Forwarded-Method
+	request_header -X-Forwarded-Ssl
+	request_header -X-Auth-Request-User
+	request_header -X-Auth-Request-Email
+	request_header -X-Auth-Request-Preferred-Username
+	request_header -X-Auth-Request-Groups
+	request_header -X-Auth-Request-Access-Token
+	request_header -X-Auth-Request-Redirect
+	request_header -X-Real-Ip
+	request_header -X-Original-Url
+	request_header -X-Original-Uri
+	request_header -X-Rewrite-Url
+	request_header -Forwarded
+}
+
+# Rate limits, decided per client address by the `ratelimit` service (ratelimit/nginx.conf); argument: the class.
+# A request over the limit gets 429; if the service is unreachable the request fails with 502.
+(rate_limit) {
+	forward_auth ratelimit:8080 {
+		uri /check/{args[0]}?
+		header_up -Cookie
+		header_up -Authorization
+		header_up -Referer
+	}
+}
+
+{$PUBLIC_HOST}:{$PUBLIC_PORT} {
+	import /etc/caddy/env/tls.caddy
+	request_body {
+		max_size 1MB
+	}
+
+	# ---- 1. Host pin: anything but the public name is refused before routing.
+	@badhost not host {$PUBLIC_HOST}
+	handle @badhost {
+		respond "misdirected request" 421
+	}
+
+	# ---- 2. Strip every client-supplied identity/proxy header BEFORE anything is forwarded (snippet above).
+	# Caddy then sets its own X-Forwarded-*; oauth2-proxy (via forward_auth) sets X-Auth-Request-*.
+	import strip_client_headers
+
+	# ---- 3. Response headers on everything.
+	header {
+		# HSTS value comes from the environment (HSTS_VALUE): short in dev, long in prod. See the env files.
+		Strict-Transport-Security "{$HSTS_VALUE}"
+		Cross-Origin-Opener-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		-Server
+	}
+
+	# Strict app headers everywhere EXCEPT /auth (Keycloak sends its own CSP / X-Frame-Options, which its
+	# login theme needs; overriding it would break the login page).
+	@app not path /auth /auth/*
+	header @app {
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		>X-Content-Type-Options "nosniff"
+		>Referrer-Policy "strict-origin-when-cross-origin"
+		>X-Frame-Options "DENY"
+		>Cross-Origin-Resource-Policy "same-origin"
+	}
+
+	# ---- 4. Keycloak (public): an allow-list. Admin paths and the master realm are served only by the loopback
+	# listener at the end of this file.
+	handle /auth/* {
+		# route{} keeps the steps in written order.
+		route {
+			# Keycloak reads matrix parameters and encodings differently from the cleaned path that `path` matches, so
+			# the raw request target must be plain: no percent-encoding, `;`, backslash, `//` or dot segment.
+			@unclean vars_regexp {http.request.orig_uri} `^[^?]*(%|;|\\|//|/\.\.?(/|\?|$))`
+			respond @unclean "not found" 404
+			@unlisted not path /auth/realms/corroborate/* /auth/resources/* /auth/robots.txt
+			respond @unlisted "not found" 404
+			@client_registration path /auth/realms/corroborate/clients-registrations*
+			respond @client_registration "not found" 404
+			import rate_limit auth
+			reverse_proxy keycloak:8080 {
+				header_up Host {host}
+				header_up X-Forwarded-Proto https
+				header_up X-Forwarded-Host {$PUBLIC_HOSTPORT}
+				header_up X-Forwarded-Port {$PUBLIC_PORT}
+			}
+		}
+	}
+
+	# ---- 5. oauth2-proxy endpoints: start, callback, sign_out, auth.
+	handle /oauth2/* {
+		route {
+			import rate_limit oauth2
+			request_header -Authorization
+			reverse_proxy oauth2-proxy:4180 {
+				header_up X-Forwarded-Proto https
+			}
+		}
+	}
+
+	# ---- 6. API: CSRF gate first, then forward_auth, then the app.
+	handle /api/* {
+		# route{} keeps the steps in written order (otherwise Caddy runs forward_auth before respond).
+		route {
+			import rate_limit api
+			request_header -Authorization # the api authenticates via oauth2-proxy headers only; no bearer path
+			header >Cache-Control "no-store"
+			# State-changing methods need BOTH the custom header and the exact Origin.
+			@no_xrw {
+				method POST PUT PATCH DELETE
+				not header X-Requested-With *
+			}
+			@bad_origin {
+				method POST PUT PATCH DELETE
+				not header Origin https://{$PUBLIC_HOSTPORT}
+			}
+			respond @no_xrw "csrf: X-Requested-With required" 403
+			respond @bad_origin "csrf: bad Origin" 403
+
+			# 401 (never a redirect) for unauthenticated; on success copy ONLY the identity headers to the api.
+			forward_auth oauth2-proxy:4180 {
+				uri /oauth2/auth
+				header_up X-Forwarded-Proto https
+				# X-Auth-Request-User is the Keycloak `sub` and is the identity; username and email are for display.
+				# Copied under their own names, never renamed. Only these three headers reach the api.
+				copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Preferred-Username
+			}
+			reverse_proxy api:8000 {
+				header_up X-Forwarded-Proto https
+			}
+		}
+	}
+
+	# ---- 7. Everything else: static SPA (public).
+	handle {
+		route {
+			# /auth itself and look-alikes such as `/auth;x/...` are not application routes.
+			@auth_lookalike path_regexp (?i)^/+auth([^/a-z0-9._-]|$)
+			respond @auth_lookalike "not found" 404
+			request_header -Authorization
+			reverse_proxy web:8080 {
+				header_up X-Forwarded-Proto https
+			}
+		}
+	}
+}
+
+# Catch-all: any other Host on this port gets 421 (otherwise Caddy answers an empty 200).
+:{$PUBLIC_PORT} {
+	import /etc/caddy/env/tls.caddy
+	respond "misdirected request" 421
+}
+
+# Operator listener: Keycloak's admin console, admin API and master realm. Plain HTTP; the compose overlays publish it on
+# the docker host's loopback address only. OPS_SOURCE is the gateway of the one network with a route out (set by the
+# container's entrypoint): connections through the published port arrive from it, other containers do not.
+http://:8081 {
+	route {
+		import strip_client_headers
+		@bad_ops_host not host localhost 127.0.0.1
+		respond @bad_ops_host "misdirected request" 421
+		@bad_ops_source not remote_ip {$OPS_SOURCE:127.0.0.1}
+		respond @bad_ops_source "forbidden" 403
+		@not_keycloak not path /auth/*
+		respond @not_keycloak "not found" 404
+		header -Server
+		reverse_proxy keycloak:8080 {
+			header_up Host {hostport}
+			header_up X-Forwarded-Proto http
+		}
+	}
+}

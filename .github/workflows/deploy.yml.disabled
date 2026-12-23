@@ -1,0 +1,23 @@
+# SKELETON, NOT A WORKFLOW (extension .disabled: GitHub ignores it). Promote/deploy design lives in docs/design/07-ci-cd-pipeline.md.
+# Every step is guarded `if: false` and no secret is referenced. Enabling this needs a maintainer decision on target host, auth
+# (OIDC to the host/cloud, not long-lived keys), a protected `production` environment with required reviewers, and the secrets to exist first.
+name: deploy
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: false
+    runs-on: ubuntu-latest
+    environment: production # would require reviewer approval
+    steps:
+      - if: false
+        run: 'echo "build and sign images"'
+      - if: false
+        run: 'echo "ssh/OIDC to host, fetch secrets files, docker compose pull && up -d"'
+      - if: false
+        run: 'echo "post-deploy smoke: tests/scripts/smoke-login.sh"'

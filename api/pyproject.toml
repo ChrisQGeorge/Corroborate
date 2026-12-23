@@ -1,0 +1,56 @@
+# Lint / type-check config only (the api is not a package). Run via tests/scripts/static/ruff.sh and mypy.sh (docker, pinned).
+# Rule catalog: docs/design/08-ai-code-risks.md. Do not add ignores without a reason AND an expiry date in a comment
+# (check-ignores.sh style); never silence a rule just to go green.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+src = ["app"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", "I",   # pycodestyle, pyflakes, isort
+  "S",                  # flake8-bandit: AIR-03/05/07/08/13 (verify=False, SQL strings, eval/exec/pickle/shell, try-except-pass, hardcoded secrets)
+  "B",                  # bugbear
+  "BLE",                # blind except (AIR-08)
+  "T20",                # no print()/pprint: stdout is where secrets leak (AIR-14)
+  "ASYNC",              # blocking calls in async code
+  "G",                  # logging format hygiene (AIR-14)
+  "TRY",                # exception handling (AIR-08)
+  "SIM",                # simplifications that often hide dead branches
+  "PL",                 # pylint subset
+  "RUF",                # ruff-specific (mutable defaults, unused noqa)
+  "PGH",                # no blanket `# noqa` / `# type: ignore`
+  "ANN",                # annotations: AIR-20 (untyped params are how unvalidated bodies slip in)
+]
+ignore = [
+  "PLR2004",  # magic values: noisy on HTTP status codes; reason: style only; expires 2027-03-01
+  "TRY003",   # long exception messages: reason: style only; expires 2027-03-01
+  "ANN401",   # Any in signatures: reason: mypy strict + review cover it; expires 2027-03-01
+]
+
+[tool.ruff.lint.flake8-bandit]
+hardcoded-tmp-directory = ["/tmp", "/var/tmp", "/dev/shm"]
+check-typed-exception = true   # S110/S112 also fire for `except SomeError: pass`, not only bare except
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI idiom: Depends()/Query()/... in defaults is the framework's API, not a shared-mutable-default bug (B008).
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.Header", "fastapi.Cookie", "fastapi.Form", "fastapi.File", "fastapi.Security"]
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-branches = 10
+max-statements = 40
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["app"]
+warn_unreachable = true
+show_error_codes = true
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true

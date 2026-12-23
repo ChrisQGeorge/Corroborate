@@ -1,0 +1,78 @@
+# Builds the application images, pushes them by digest, attaches an SBOM and signs both with cosign (keyless).
+# It cannot run until a registry is chosen (OD-17): the first job fails while the repository variable IMAGE_REGISTRY
+# is empty, and nothing is built. Started by hand only. See docs/runbooks/release-signing.md.
+name: release-sign
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-sign-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: require a chosen registry
+        env:
+          IMAGE_REGISTRY: ${{ vars.IMAGE_REGISTRY }}
+        run: |
+          [[ -n "$IMAGE_REGISTRY" ]] || { echo "::error::IMAGE_REGISTRY is not set: no registry has been chosen (OD-17)"; exit 1; }
+  image:
+    needs: registry
+    if: vars.IMAGE_REGISTRY != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # the identity that signs
+    strategy:
+      matrix:
+        image: [api, web, keycloak]
+    env:
+      IMAGE: ${{ vars.IMAGE_REGISTRY }}/corroborate-${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: registry login
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER || github.actor }}
+          # The workflow token is offered to GitHub's own registry only.
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN || (startsWith(vars.IMAGE_REGISTRY, 'ghcr.io/') && github.token) || '' }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login "${IMAGE%%/*}" --username "$REGISTRY_USER" --password-stdin
+      - name: build and push
+        id: push
+        env:
+          NAME: ${{ matrix.image }}
+        run: |
+          docker build --pull -t "$IMAGE:$GITHUB_SHA" "$NAME"
+          docker push "$IMAGE:$GITHUB_SHA"
+          ref="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep -F "$IMAGE@")"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: SBOM
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          source tests/scripts/static/lib.sh
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRIVY_IMG" \
+            image --quiet --format cyclonedx "$REF" > sbom.cdx.json
+      - name: sign and attest
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$REF"
+      - name: verify what was published
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          identity="https://github.com/$GITHUB_WORKFLOW_REF"
+          issuer=https://token.actions.githubusercontent.com
+          cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$REF" > /dev/null
+          cosign verify-attestation --type cyclonedx \
+            --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$REF" > /dev/null

@@ -1,0 +1,2 @@
+# dev ONLY: self-signed local CA. Never mounted in staging/prod.
+tls internal

@@ -43,7 +43,7 @@ The `staging` branch exists, and `ci.yml`, `static.yml` and `edge.yml` list it a
 |---|---|---|---|---|
 | 1 | `unit` (api, web) | every PR and push | **Yes**: `ci.yml` jobs `api`, `web` (`make test-api`, `make test-web`) | api: `docker build --target test`; web: typecheck + vitest + build. |
 | 2 | `compose-config` | every PR and push | **Yes**: `ci.yml` job `compose` (`make compose-config`) | Renders dev, staging, prod overlays with throwaway values. Catches a missing `${VAR:?}` early. |
-| 3 | `static` (CVE + SAST + secrets) | push, weekly, manual | **Yes**: `static.yml` (`make static`): pip-audit, osv-scanner, npm audit, Trivy, hadolint, bandit, semgrep, gitleaks | Weekly cron matters: a CVE appears after the merge. SARIF upload is off in the workflow (GitHub Advanced Security is needed for it only on private repositories; this repository is public). Raw output is kept as an artifact for 30 days. Mitigation suggestions currently take the form of the "fixed version" column in the summary table. |
+| 3 | `static` (CVE + SAST + secrets) | push, weekly, manual | **Yes**: `static.yml` (`make static`): pip-audit, osv-scanner, npm audit, Trivy, hadolint, bandit, semgrep, gitleaks | Weekly cron matters: a CVE appears after the merge. SARIF upload is off in the workflow (GitHub Advanced Security is needed for it only on private repositories; this repository is public). The secret scan (`gitleaks.sh`) covers the history of the checked-out commit only, not other branches or uncommitted files, with the default rules and the allowlist in `.gitleaks.toml`; a shallow clone or a failed, empty or commit-less run is a tool error (exit 2), not a pass. Raw output is kept as an artifact for 30 days. Mitigation suggestions currently take the form of the "fixed version" column in the summary table. |
 | 4 | `build` | push to `staging` | **No** | Build api and web once, push to the registry by digest, sign, attach SBOM (§6). Compose currently has `build: ./api` and `build: ./web` and no `image:` key. See §4. |
 | 5 | `deploy-staging` | after 4 | **No** | Pull the digest on the staging host and `up -d` with the staging overlay. |
 | 6 | `edge-smoke` against staging | after 5 | **Partly**: `edge.yml` runs the edge suite against a **dev** stack started inside the runner | The existing job proves the Caddyfile logic. It does not prove staging's overlay, real ACME, real SMTP or the real domain. A new job must point `tests/scripts/test.sh --edge` and `tests/scripts/smoke-login.sh` at the staging URL. |
@@ -91,7 +91,7 @@ Supply chain (proposal, each is an add-on and can be phased):
 - **Digest, not tag, is the identity.** Deploy configs carry `@sha256:...`. Tags like `staging` and `prod` are movable pointers for humans only.
 - **Sign with cosign keyless** (Sigstore, GitHub OIDC identity), so there is no signing key to store or lose. The deploy step runs `cosign verify` against the expected workflow identity before `up -d`. This also lines up with OD-9, which already leans toward minisign for the transparency log: the two are separate, so image signing can use Sigstore while the log keeps minisign.
 - **SBOM:** generate with Syft or Trivy (SPDX or CycloneDX) at build time; attach to the image as a cosign attestation. Then a CVE announced next month can be answered by "which deployed digests contain this package", not by guessing.
-- Pin third-party action versions by commit SHA (already done in all four workflows) and keep Renovate/Dependabot on for actions, Docker digests and lockfiles (04 §3 already names Renovate).
+- Pin third-party action versions by commit SHA (already done in all four workflows) and keep Dependabot on for actions, Docker digests and lockfiles (`.github/dependabot.yml`; 04 §3.8).
 
 ## 7. Secrets
 
@@ -143,7 +143,7 @@ Constraints from the docs: production is not hosted on a residential network (06
 
 ## 11. Production hardening checklist
 
-Current state read from the files on 2026-12-21; "planned" means not yet implemented.
+Current state read from the files on 2026-12-22; "planned" means not yet implemented.
 
 | Item | State | Evidence / next step |
 |---|---|---|
@@ -152,18 +152,18 @@ Current state read from the files on 2026-12-21; "planned" means not yet impleme
 | HSTS | **Done, value from env**: `HSTS_VALUE` is required (`${HSTS_VALUE:?...}`); prod example is `max-age=31536000; includeSubDomains`, no `preload` on purpose | Decide on preload (hard to undo) after staging has run clean for a while. Start prod with a short max-age, then raise |
 | TLS | **Done**: ACME for staging/prod, `strict_sni_host on`, unknown Host answers 421, catch-all `:PORT` site | Needs a real domain (Q4). Staging uses Let's Encrypt staging CA by default |
 | Mailpit, test user, `.test` hosts, `localhost` allow-list entries | **Done**: absent from staging/prod overlays; `Settings` rejects `localhost`, `127.0.0.1`, `*.test`, `*` outside dev | covered by `tests/api/test_config.py` |
-| Admin console exposure | **Planned** (TODO in `Caddyfile`) | Planned hardening: restrict `/auth/admin` and `/auth/realms/master` to a private range or a VPN before prod, and review the master-realm client defaults (`../implementation-notes.md`) |
+| Admin console exposure | **Done** | Public `/auth` is an allow-list; console, admin API and `master` are on a loopback-only listener. `master` needs `scripts/harden-master-realm.sh` after first start. Not run on staging or prod |
 | Coraza WAF + OWASP CRS | **Planned** (`TODO(prod)` in Caddyfile; 04 §3 puts it in M5) | Needs a Caddy build with the Coraza module, so a custom image, which fits job 4. Run in detection-only on staging first and tune before enforcing |
 | CrowdSec bouncer | **Planned** (same TODO) | Another container plus Caddy bouncer; needs log access. Decide with the CDN question (04 §3, R5) |
-| Rate limits on `/auth/*` and `/oauth2/*` | **Planned** (same TODO) | Keycloak has brute-force protection on in the realm (`bruteForceProtected: true`, 5 failures); edge rate limits are separate |
+| Rate and size limits | **Done** | `ratelimit` service plus Caddy body, header and timeout limits; per client address. Recheck if a CDN or proxy is put in front |
 | CDN / DDoS layer | **Planned**, a privacy trade-off (a third party sees traffic; R5) | To be decided by the maintainer |
-| Backups | **Designed, not built** (06 §3: nightly `dolt backup sync`, `pg_dump`, restic offsite, quarterly restore drill) | A scheduled workflow or host cron, plus a restore drill into staging with a written result |
+| Backups | **Partly built** (06 §3) | Manual encrypted Keycloak backup and tested restore. Scheduling, retention, off-site copy, staging drill and the other stores are not built |
 | Dolt data persistence | **Not testable yet**: no Dolt service in compose (`TODO: dolt`) | When added: named volume, internal network only, own project volumes per env (the overlays already separate project names), include the volume in backup and restore tests. Postgres for Keycloak already uses a volume |
 | Keycloak `read_only` / optimised build | **Planned** (see `../implementation-notes.md`) | Bake an optimised image in job 4 so the container can drop the writable layer |
 | api/web healthchecks | **Done**: `HEALTHCHECK` in both Dockerfiles; compose uses `service_healthy` where defined | edge job already waits with `--wait` |
-| Monitoring and alerting | **Designed** (06 §4), not built | Cert expiry, backup age and 5xx are the first three worth wiring |
+| Monitoring and alerting | **Account alerts built** (06 §4.1) | Cert expiry, backup age and 5xx alerts are not built |
 
-The requirement for CVE detection with mitigation suggestions is met by `static.yml` for detection and the "fixed version" column; automatic PRs for fixes come from Renovate or Dependabot, which are not configured yet (no `renovate.json` / `.github/dependabot.yml` in the repo).
+The requirement for CVE detection with mitigation suggestions is met by `static.yml` for detection and the "fixed version" column. Automatic update PRs come from Dependabot (`.github/dependabot.yml`), which takes effect once the file is on the default branch. A signing and SBOM workflow (`release-sign.yml`) exists, stops without a registry (OD-17) and has never run.
 
 ## 12. What the pipeline costs to run **(est. unless noted)**
 
@@ -189,7 +189,7 @@ Apart from repository visibility, none of these is decided. The "lean" is the de
 8. **Branching (Q8).** Long-lived `staging` branch (as the workflows assume) or tag-based promotion from `main`?
 9. **Budget (Q9).** Monthly ceiling for hosting + pipeline + domain. The rough range for option A is $10–50 plus a domain **(est.)**; nothing has been bought.
 10. **Image signing and SBOM (Q10).** Phase in cosign + SBOM now, or after the first prod deploy? Lean: before, since adding it later means re-signing history.
-11. **Auto-update PRs (Q11).** Turn on Renovate or Dependabot for lockfiles, Docker digests and Actions? Lean: yes.
+11. **Auto-update PRs (Q11).** Answered: Dependabot is configured (`.github/dependabot.yml`); it takes effect once on the default branch.
 12. **CDN/WAF (Q12).** Is a third party seeing traffic acceptable (R5)? It gates the Coraza/CrowdSec/CDN order in §11.
 
 ## 14. Sources (retrieved 2026-12-21)

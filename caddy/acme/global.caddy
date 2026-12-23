@@ -1,0 +1,4 @@
+# staging/prod: ACME. ACME_EMAIL = contact address; ACME_CA = directory URL
+# (prod: https://acme-v02.api.letsencrypt.org/directory ; staging default: LE staging, untrusted by browsers).
+email {$ACME_EMAIL}
+acme_ca {$ACME_CA}

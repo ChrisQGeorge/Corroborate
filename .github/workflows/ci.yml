@@ -1,0 +1,86 @@
+# Unit tests (API, web), config invariants and the live suites. Each live job builds a throwaway instance inside the
+# runner (tests/stack/README.md). No repository secrets; nothing is deployed. Network use: image and package registries.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [dev, staging, main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: API unit tests (docker build --target test)
+        run: make test-api
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: typecheck, test, build
+        run: make test-web
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: render dev, staging, prod
+        run: make compose-config
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: config invariants
+        run: make test-config
+  # One job per suite: in a single job they would take well over an hour.
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - test-live-stack
+          - test-live-identity
+          - test-live-network
+          - test-live-keycloak
+          - test-live-permissions
+          - test-live-admin
+          - test-live-limits
+          - test-live-alerts
+          - test-live-rotate
+          - test-backup
+          - test-live-upgrade
+          - test-live-accounts-core
+          - test-live-accounts-recovery
+          - test-live-accounts-passkey
+    name: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the upgrade rehearsal reads an older commit
+          persist-credentials: false
+      - name: run the suite
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"

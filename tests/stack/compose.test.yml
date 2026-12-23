@@ -1,0 +1,8 @@
+# Test-only override, applied after the base file and the dev overlay by tests/stack/stacklib.py.
+# Only host bindings change. Secret sources are overridden by a second file generated per instance.
+# Mailpit needs no entry: the dev overlay already reads MAILPIT_BIND and MAILPIT_PORT.
+services:
+  caddy:
+    ports: !override
+      - "${STACK_BIND:?set by stacklib.py}:${PUBLIC_PORT}:${PUBLIC_PORT}"
+      - "127.0.0.1:${KC_OPS_PORT:?set by stacklib.py}:8081"

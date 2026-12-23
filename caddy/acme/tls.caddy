@@ -1,0 +1,2 @@
+# staging/prod: no tls directive = Caddy automatic HTTPS (ACME) for the site address. PUBLIC_PORT must be 443
+# so the TLS-ALPN-01 challenge can complete; there is no `tls internal` anywhere in this file set.

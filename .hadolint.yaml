@@ -1,0 +1,10 @@
+# hadolint config (tests/scripts/static/hadolint.sh). Every ignore needs a reason and an expiry.
+failure-threshold: warning
+trustedRegistries:
+  - docker.io
+  - quay.io
+ignored:
+  - DL3022   # reason: false positive, `tests` is a BuildKit named context (--build-context tests=tests), not a FROM alias. expires: 2027-03-21
+  - DL3025   # reason: HEALTHCHECK CMD uses shell form deliberately for `|| exit 1`. expires: 2027-03-21
+# Example:
+#   - DL3008   # reason: <why>  expires: 2027-03-01
