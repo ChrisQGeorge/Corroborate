@@ -46,7 +46,7 @@
   "webAuthnPolicyPasswordlessPasskeysEnabled": true,
   "eventsEnabled": true,
   "eventsExpiration": 604800,
-  "eventsListeners": ["jboss-logging", "email"],
+  "eventsListeners": ["jboss-logging", "email", "corroborate-account-events"],
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": true,
   "smtpServer": {

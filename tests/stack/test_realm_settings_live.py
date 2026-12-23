@@ -100,7 +100,7 @@ def test_import_kept_the_server_defaults(kcadm):
 def test_login_events_are_kept_for_seven_days(kcadm):
     config = kcadm.json("get", "events/config", "-r", REALM)
     assert config["eventsEnabled"] is True and config["eventsExpiration"] == 604800
-    assert set(config["eventsListeners"]) == {"jboss-logging", "email"}
+    assert set(config["eventsListeners"]) == {"jboss-logging", "email", "corroborate-account-events"}
 
 
 def test_password_grant_is_refused_on_the_public_token_endpoint(browser, accounts, kcadm):

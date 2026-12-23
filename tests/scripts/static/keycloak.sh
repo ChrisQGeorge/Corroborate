@@ -56,7 +56,7 @@ if c.get("secret") in ("${OAUTH2_PROXY_CLIENT_SECRET}",): bad.append("client sec
 on = {re.sub(r"_V\d+$", "", f["name"]).lower().replace("_", "-") for f in json.load(open(sys.argv[3]))["features"] if f["enabled"]}
 bad += [f"feature {n}: listed in --features-disabled but enabled" for n in sys.argv[4].split(",") if n in on]
 if "passwordBlacklist(common-passwords.txt)" not in (r.get("passwordPolicy") or ""): bad.append("effective passwordPolicy lost the password list")
-if sorted(r.get("eventsListeners") or []) != ["email", "jboss-logging"]: bad.append(f"event listeners: {r.get('eventsListeners')}")
+if sorted(r.get("eventsListeners") or []) != ["corroborate-account-events", "email", "jboss-logging"]: bad.append(f"event listeners: {r.get('eventsListeners')}")
 actions = {a["alias"]: a for a in json.load(open(sys.argv[5]))}
 for alias in ("CONFIGURE_TOTP", "UPDATE_PASSWORD", "UPDATE_EMAIL", "webauthn-register", "webauthn-register-passwordless", "delete_credential"):
     age = (actions.get(alias, {}).get("config") or {}).get("max_auth_age")

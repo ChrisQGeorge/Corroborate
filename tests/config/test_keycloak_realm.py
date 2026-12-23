@@ -345,7 +345,7 @@ def test_login_events_expire_after_seven_days(realm):
 
 
 def test_event_listeners(realm):
-    assert sorted(realm["eventsListeners"]) == ["email", "jboss-logging"]
+    assert sorted(realm["eventsListeners"]) == ["corroborate-account-events", "email", "jboss-logging"]
     found = re.findall(r"^      - --spi-events-listener--email--include-events=(\S+)", _keycloak_service_lines(), re.M)
     assert found == ["update_credential,remove_credential"], "the mail listener must not report failed logins"
 

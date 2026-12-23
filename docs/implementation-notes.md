@@ -144,16 +144,24 @@ Suites that log in repeatedly can raise the limits with `tests/stack/stack.sh up
 The realm file sets these; `tests/config/test_keycloak_realm.py` pins them and `tests/stack/test_realm_*_live.py`
 exercises them.
 
-- Keycloak is built from `keycloak/Dockerfile`: the pinned image and the breached-password list.
+- Keycloak is built from `keycloak/Dockerfile`: the pinned image, the breached-password list and a small extension
+  compiled against that image's own jars (`keycloak/providers/`).
 - Password list: the entries of 12 or more characters from a SecLists list at a pinned commit, rebuilt by
   `scripts/gen-password-denylist.sh`. The comparison ignores case.
 - User profile: `username`, `email`, an optional `pseudonym` (3 to 40 characters, not unique) and `resetNotBefore`
-  (administrators only). Unmanaged attributes are off.
+  (administrators only, written by the extension). Unmanaged attributes are off.
 - Login events expire after 7 days. Admin events are kept without expiry, as the record of administrative changes.
-- The built-in `email` listener is limited to credential changes and removals.
+- The built-in `email` listener is limited to credential changes and removals. The extension
+  (`corroborate-account-events`) mails the previous address after an email change, ends the account's other sessions
+  after a password change or reset, and retires reset links issued before a password change or a newer request.
+- Both of those use internal Keycloak interfaces (event listener, action-token handler), so a version bump must run the
+  realm live tests. The extension's replacement of the `reset-credentials` handler has the same id and a higher order.
+- A reset link is accepted while it was issued after `resetNotBefore` minus 20 seconds. The margin covers sending the
+  mail and stays below the 30 second cooldown between two reset mails.
 - Sensitive account actions ask for the password again when the last authentication is older than 5 minutes.
 - The proxy cookie lasts 90 days, the longest Remember Me session. Shorter Keycloak limits still apply, again at the
   next refresh.
+- A reset link opened in a browser other than the one that requested it sets the password without signing in.
 - The application realm's `admin-cli` client is disabled.
 
 ## Hardening exceptions

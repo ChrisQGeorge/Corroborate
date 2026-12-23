@@ -119,7 +119,7 @@ services:
 
   keycloak:
     <<: *hardened
-    # Pinned Keycloak plus the breached-password list (keycloak/Dockerfile holds the pin).
+    # Pinned Keycloak plus the account-event extension and the breached-password list (keycloak/Dockerfile holds the pin).
     build: ./keycloak
     # NOT read_only: `start` (non-optimized) runs the Quarkus build step at boot and writes under /opt/keycloak.
     # TODO: bake an optimized image (kc.sh build) and then set read_only: true + tmpfs /tmp.
