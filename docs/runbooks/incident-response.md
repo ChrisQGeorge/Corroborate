@@ -39,6 +39,14 @@ alert mail and CI, so both need to reach a mailbox that is read.
 7. **Review.** Within a week: cause, timeline, what detected it, what should have. Add a test for the control that
    failed. Publish an advisory once a fix is available.
 
+## A locked account
+
+Five failed sign-ins lock an account temporarily; the wait grows with further failures, up to the realm's
+`maxFailureWaitSeconds`. The person sees the same message as for a wrong password, on purpose. Waiting or completing
+"Forgot password" lifts the lock. To lift it at once, open the user in the admin console and turn off the temporary
+lock. Accounts that sign in by passkey only cannot use "Forgot password"; a lost passkey is handled as described in the
+[implementation notes](../implementation-notes.md#passkey-for-moderator-and-admin).
+
 ## A leaked repository or CI credential
 
 Revoke it at the issuer first (GitHub settings, registry, mail relay), then check the audit log for its use, then

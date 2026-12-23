@@ -155,10 +155,16 @@ exercises them.
 - The built-in `email` listener is limited to credential changes and removals. The extension
   (`corroborate-account-events`) mails the previous address after an email change, ends the account's other sessions
   after a password change or reset, and retires reset links issued before a password change or a newer request.
-- Both of those use internal Keycloak interfaces (event listener, action-token handler), so a version bump must run the
+- The extension uses internal Keycloak interfaces (event listener, action-token handler, mail sender, reset-mail step,
+  update-email action), so a version bump must run the
   realm live tests. The extension's replacement of the `reset-credentials` handler has the same id and a higher order.
 - A reset link is accepted while it was issued after `resetNotBefore` minus 20 seconds. The margin covers sending the
   mail and stays below the 30 second cooldown between two reset mails.
+- The reset request takes at least 200 ms, waited out after the database commit, and its mail is sent from a
+  background queue. A mail that cannot be sent is logged by Keycloak and not reported to the person asking.
+- A verification link lasts 1 hour. After that, "Forgot password" recovers an account that was never activated.
+- An unconfirmed email change does not hold later sign-ins on the email form; the mailed link still confirms it.
+- Recovery by mail asks for an enrolled one-time code. A lost code needs the operator to remove it.
 - Sensitive account actions ask for the password again when the last authentication is older than 5 minutes.
 - "Sign out all devices" in the account console ends every Keycloak session. The application holds no session code:
   oauth2-proxy drops each of its sessions when the next refresh is refused, at most `cookie_refresh` (4 minutes) later.
@@ -176,7 +182,8 @@ exercises them.
   with or without a one-time code, by the browser flow, the reset flow and the direct grant flow. A password sign-in
   never offers to register a passkey. Other accounts are not asked for one.
 - The extension ends a privileged sign-in that used no passkey (a mailed link, or a login begun before the grant), and
-  ends every session, offline sessions included, when an account gains the role by a role grant or by joining a group.
+  ends every session, offline sessions included, when an account gains the role by a role grant, by joining a group or
+  through a role added to its group. A passkey that such an account registers without a passkey sign-in is removed.
   The api/proxy session then ends at its next refresh.
 - Roles are granted to users directly.
 - The check is made at sign-in, not per request. The api has no role checks yet.
