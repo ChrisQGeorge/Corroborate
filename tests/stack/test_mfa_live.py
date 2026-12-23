@@ -298,3 +298,48 @@ def test_a_pending_login_cannot_finish_after_a_grant(browser, accounts, kcadm):
     grant(kcadm, user, "moderator")
     set_password(client, page, new_password())
     assert_no_session(client, accounts, user)
+
+
+def test_a_login_begun_before_a_grant_cannot_add_a_passkey(browser, accounts, kcadm):
+    """The password step passed before the grant; the registration page is submitted after it."""
+    user = accounts.create("late")
+    client = browser()
+    signed_in(client, user["name"], user["password"])
+    client = browser()
+    kcadm.run("update", f"users/{user['id']}", "-r", REALM, "-s",
+              'requiredActions=["webauthn-register-passwordless"]')
+    page = app_login(client, user["name"], user["password"])
+    action = page.form("register")
+    assert action, f"no passkey registration form: {page.status} {page.url.split('?')[0]}"
+    grant(kcadm, user, "moderator")
+    passkey = Passkey(str(client.base_url).rstrip("/"))
+    go(client, action, passkey.registration(page.text))
+    assert passkeys_of(kcadm, user) == []
+    assert_no_session(client, accounts, user)
+
+
+def test_a_privileged_account_can_add_a_second_passkey(browser, accounts, kcadm):
+    user, passkey = privileged(kcadm, browser, accounts, "moderator", with_passkey=True)
+    client = browser()
+    passkey_login(client, passkey)
+    page = action_page(client, "webauthn-register-passwordless")
+    if page.form("webauth"):
+        page, _, _ = passkey_login(client, passkey, page=page)
+    second = Passkey(str(client.base_url).rstrip("/"))
+    go(client, page.form("register"), second.registration(page.text, label="second passkey"))
+    assert len(passkeys_of(kcadm, user)) == 2
+
+
+def test_a_role_added_to_a_group_ends_the_members_sessions(browser, accounts, kcadm):
+    user = accounts.create("member")
+    name = new_name("grp")
+    kcadm.run("create", "groups", "-r", REALM, "-s", f"name={name}")
+    group = kcadm.json("get", "groups", "-r", REALM, "-q", f"search={name}")[0]["id"]
+    try:
+        kcadm.run("update", f"users/{user['id']}/groups/{group}", "-r", REALM, "-n")
+        signed_in(browser(), user["name"], user["password"])
+        assert accounts.sessions(user["id"])
+        kcadm.run("add-roles", "-r", REALM, "--gid", group, "--rolename", "moderator")
+        assert accounts.sessions(user["id"]) == []
+    finally:
+        kcadm.run("delete", f"groups/{group}", "-r", REALM, check=False)

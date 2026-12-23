@@ -1,5 +1,6 @@
 package corroborate.keycloak;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -13,6 +14,8 @@ import org.keycloak.events.EventListenerProvider;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.events.admin.OperationType;
 import org.keycloak.events.admin.ResourceType;
+import org.keycloak.credential.CredentialModel;
+import org.keycloak.models.GroupModel;
 import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -36,7 +39,8 @@ import org.keycloak.sessions.AuthenticationSessionModel;
  * membership) ends all of its sessions, so that a session made without a passkey does not gain the role;</li>
  * <li>a sign-in of a privileged account that no passkey was used for is ended at once. The authentication flows
  * already refuse it; this covers what does not pass through them (a mailed link or a login begun before the
- * grant).</li>
+ * grant);</li>
+ * <li>a passkey that a privileged account registers in a login that no passkey was used for is removed.</li>
  * </ul>
  * No password, token or full address is logged.
  */
@@ -66,7 +70,10 @@ public class AccountEventListener implements EventListenerProvider {
         switch (event.getType()) {
             case LOGIN -> signedIn(event);
             case UPDATE_EMAIL, UPDATE_PROFILE -> emailChanged(event);
-            case UPDATE_CREDENTIAL -> passwordChanged(event);
+            case UPDATE_CREDENTIAL -> {
+                passwordChanged(event);
+                passkeyRegistered(event);
+            }
             case SEND_RESET_PASSWORD -> resetRequested(event);
             default -> { }
         }
@@ -80,13 +87,32 @@ public class AccountEventListener implements EventListenerProvider {
             return;
         }
         String[] path = event.getResourcePath().split("/");
-        if (path.length < 2 || !"users".equals(path[0])) {
+        if (path.length < 2) {
             return;
         }
         RealmModel realm = session.realms().getRealm(event.getRealmId());
-        UserModel user = session.users().getUserById(realm, path[1]);
+        if ("users".equals(path[0])) {
+            UserModel user = session.users().getUserById(realm, path[1]);
+            if (user != null) {
+                endSessionsIfPrivileged(realm, user);
+            }
+        } else if ("groups".equals(path[0])) {
+            // A role added to a group reaches its members and those of its subgroups.
+            GroupModel group = session.groups().getGroupById(realm, path[1]);
+            if (group != null) {
+                endMemberSessions(realm, group);
+            }
+        }
+    }
+
+    private void endMemberSessions(RealmModel realm, GroupModel group) {
+        session.users().getGroupMembersStream(realm, group).toList().forEach(u -> endSessionsIfPrivileged(realm, u));
+        group.getSubGroupsStream().toList().forEach(g -> endMemberSessions(realm, g));
+    }
+
+    private void endSessionsIfPrivileged(RealmModel realm, UserModel user) {
         RoleModel privileged = realm.getRole(PRIVILEGED_ROLE);
-        if (user == null || privileged == null || !user.hasRole(privileged)) {
+        if (privileged == null || !user.hasRole(privileged)) {
             return;
         }
         session.sessions().getUserSessionsStream(realm, user).toList().forEach(s -> logout(realm, s));
@@ -116,6 +142,45 @@ public class AccountEventListener implements EventListenerProvider {
             LOG.warnf("ended a sign-in without a passkey by a privileged account (user %s)", user.getId());
             logout(realm, current);
         }
+    }
+
+    /**
+     * A login begun before a grant can still reach the registration page afterwards. The passkey it stores there is
+     * removed: it was added on the strength of the password alone.
+     */
+    private void passkeyRegistered(Event event) {
+        if (!WebAuthnCredentialModel.TYPE_PASSWORDLESS.equals(detail(event, Details.CREDENTIAL_TYPE))) {
+            return;
+        }
+        RealmModel realm = session.realms().getRealm(event.getRealmId());
+        UserModel user = session.users().getUserById(realm, event.getUserId());
+        RoleModel privileged = realm.getRole(PRIVILEGED_ROLE);
+        if (user == null || privileged == null || !user.hasRole(privileged) || signedInWithPasskey(realm, event)) {
+            return;
+        }
+        user.credentialManager().getStoredCredentialsByTypeStream(WebAuthnCredentialModel.TYPE_PASSWORDLESS)
+                .max(Comparator.comparing(CredentialModel::getCreatedDate))
+                .ifPresent(c -> {
+                    user.credentialManager().removeStoredCredentialById(c.getId());
+                    LOG.warnf("removed a passkey registered without a passkey sign-in by a privileged account (user %s)",
+                            user.getId());
+                });
+    }
+
+    private boolean signedInWithPasskey(RealmModel realm, Event event) {
+        AuthenticationSessionModel login = session.getContext().getAuthenticationSession();
+        if (login != null && AuthenticatorUtil.getAuthnCredentials(login)
+                .contains(WebAuthnCredentialModel.TYPE_PASSWORDLESS)) {
+            return true;
+        }
+        // An action started from a signed-in browser carries that sign-in's session id.
+        String id = event.getSessionId();
+        if (id == null && login != null) {
+            id = login.getParentSession().getId();
+        }
+        UserSessionModel current = id == null ? null : session.sessions().getUserSession(realm, id);
+        return current != null && current.getUser().getId().equals(event.getUserId())
+                && current.getNote(PASSKEY_NOTE) != null;
     }
 
     private void emailChanged(Event event) {
