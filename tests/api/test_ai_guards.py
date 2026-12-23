@@ -19,6 +19,7 @@ from starlette.routing import Mount, Route
 from starlette.testclient import TestClient
 
 import app as app_pkg
+from access_matrix import ACCESS
 from app.auth import current_user
 from app.config import Settings
 from app.main import StrictHostExceptHealthz, app
@@ -26,8 +27,9 @@ from app.main import StrictHostExceptHealthz, app
 HOST = "corroborate.test"
 
 # ---- allow-lists: every entry needs a reason (design 08 AIR-06). Adding a route here is a security decision. -----
+# Public routes are the "public" rows of the role table, so there is one list (tests/api/access_matrix.py).
 PUBLIC_ROUTES: dict[tuple[str, str], str] = {
-    ("/healthz", "GET"): "container liveness probe; Caddy forwards only /api/*, so it is unreachable from the edge and returns a constant",
+    (path, method): row.reason for (method, path), row in ACCESS.items() if row.rule == "public"
 }
 # Headers the api may read from the request. Anything else (X-Forwarded-*, X-Real-Ip, Forwarded) would be a new trust decision.
 TRUSTED_REQUEST_HEADERS = {

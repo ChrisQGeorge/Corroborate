@@ -1,4 +1,6 @@
 """ADR-0004 + docs/design/03-contribution-and-review.md. Proposed seam: app.changes."""
+import threading
+
 import pytest
 from planned_helpers import mark, need
 
@@ -149,3 +151,80 @@ def test_verdict_terms_advise_not_block():
     r = lint_paraphrase("The 302 says he was guilty and trafficked minors")
     assert {f.term for f in r.flags} >= {"guilty", "trafficked"}
     assert r.blocking is False
+
+
+# ---- self-approval and concurrent approval ------------------------------------------------------------------------
+def together(*calls):
+    """Runs the calls in threads released at the same moment; returns (results, exceptions)."""
+    barrier, results, errors = threading.Barrier(len(calls)), [], []
+
+    def run(call):
+        barrier.wait(timeout=5)
+        try:
+            results.append(call())
+        except Exception as e:  # collected and asserted on by the test
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(c,)) for c in calls]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    assert len(results) + len(errors) == len(calls), "a call did not return"
+    return results, errors
+
+
+@mark(f"{D3} §5: one reviewer counts once, also when the same approval arrives twice at the same time")
+def test_same_reviewer_approving_twice_concurrently_counts_once():
+    MemoryStore = need("changes", "MemoryStore")
+    for attempt in range(50):
+        store = MemoryStore()
+        cr = f"cr_{attempt}"
+        store.add_change_request(id=cr, author="alice", touches=["entity:a"], required=2)
+        store.submit(cr)
+        together(*[lambda: store.approve(cr, "bob")] * 2)
+        assert store.get(cr).approvals == {"bob"}
+        assert store.get(cr).state == "submitted"
+
+
+@mark(f"{D3} §3, §5: two approvals arriving together merge the change request exactly once")
+def test_two_simultaneous_approvals_merge_exactly_once():
+    MemoryStore = need("changes", "MemoryStore")
+    for attempt in range(50):
+        store = MemoryStore()
+        cr = f"cr_{attempt}"
+        store.add_change_request(id=cr, author="alice", touches=["entity:a"], required=1)
+        store.submit(cr)
+
+        def approve_and_merge(who):
+            store.approve(cr, who)
+            return store.merge_if_ready(cr)
+
+        results, _ = together(lambda: approve_and_merge("bob"), lambda: approve_and_merge("carol"))
+        assert results.count(True) == 1
+        assert store.get(cr).state == "merged" and store.get(cr).merge_count == 1
+
+
+@mark(f"{D3} §3 + docs/design/05-authorization-model.md §1: a second role does not let an author or proposer approve")
+@pytest.mark.parametrize("kind", ["change_request", "evidence_item"])
+@pytest.mark.parametrize("role", ["graph_reviewer", "catalog_reviewer", "moderator", "admin"])
+def test_author_holding_reviewer_or_moderator_role_cannot_approve(kind, role):
+    may_approve = need("changes", "may_approve")
+    assert may_approve(kind=kind, author="alice", actor="bob", roles={role}) is True
+    assert may_approve(kind=kind, author="alice", actor="alice", roles={role}) is False
+
+
+@mark(f"{D3} §8 Locks: a locked scope also refuses approval and merge by a non-moderator")
+def test_locked_scope_refuses_approval_and_merge_by_non_moderator():
+    MemoryStore, NotEligible = need("changes", "MemoryStore", "NotEligible")
+    store = MemoryStore()
+    store.add_change_request(id="cr_1", author="alice", touches=["entity:a"], required=1)
+    store.submit("cr_1")
+    store.lock("entity:a", by="mod", reason="edit war", expires_at="2099-01-01T00:00:00Z")
+    with pytest.raises(NotEligible):
+        store.approve("cr_1", "bob", roles=set())
+    with pytest.raises(NotEligible):
+        store.merge_if_ready("cr_1", actor="bob", roles=set())
+    assert store.get("cr_1").state == "submitted" and store.get("cr_1").approvals == set()
+    store.approve("cr_1", "mod", roles={"moderator"})
+    assert store.merge_if_ready("cr_1", actor="mod", roles={"moderator"}) is True

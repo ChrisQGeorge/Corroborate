@@ -33,6 +33,12 @@ web tests need Node.
 - **Web tests** (`tests/web/`) use Vitest and Testing Library.
 - **Static analysis** is described in [`tests/scripts/static/README.md`](../tests/scripts/static/README.md).
 
+## Access rules
+
+A new API route declares who may call it (`@declare(...)`, `api/app/access.py`) and gets a row in
+`tests/api/access_matrix.py` naming every role. The unit run fails otherwise. The live counterpart is
+`tests/stack/stack.sh run --file tests/stack/relaxed-limits.yml -- tests/stack/run-live.sh tests/stack/test_permissions_live.py`.
+
 ## Planned-feature tests
 
 Tests marked `planned` encode behaviour that the design describes and the code does not yet provide. They are strict

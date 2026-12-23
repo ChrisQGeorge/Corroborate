@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .access import AUTHENTICATED, PUBLIC, declare
 from .auth import User, current_user
 from .config import get_settings
 
@@ -32,11 +33,13 @@ app.add_middleware(StrictHostExceptHealthz, allowed_hosts=settings.allowed_hosts
 
 
 @app.get("/healthz")
+@declare(PUBLIC)
 def healthz() -> dict[str, bool]:
     # Outside /api: Caddy only forwards /api/*, so this is unreachable from the edge.
     return {"ok": True}
 
 
 @app.get("/api/me")
+@declare(AUTHENTICATED)
 def me(user: User = Depends(current_user)) -> dict[str, str]:
     return {"id": user.sub, "user": user.username, "email": user.email}

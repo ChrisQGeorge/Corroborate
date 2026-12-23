@@ -144,7 +144,7 @@ Images pinned by tag (+digest in production); Trivy scan in CI and weekly; conta
 ## 6. Security test plan (CI gates)
 1. Spoofed `X-Auth-Request-User` to every public route → never authenticated.
 2. Writes without `X-Requested-With` or with a foreign `Origin` → 403.
-3. Role × endpoint matrix from the OpenFGA model → expected allow/deny.
+3. Role × endpoint matrix from the OpenFGA model → expected allow/deny. The harness is in place (`tests/api/access_matrix.py`); it covers authentication only, and the role rules are planned.
 4. Unknown Host header → rejected at the edge.
 5. Session: logout invalidates the server session (replaying the cookie → 401); refresh reuse revokes.
 6. ZAP baseline scan; Trivy (fail on critical/high with a fix available).

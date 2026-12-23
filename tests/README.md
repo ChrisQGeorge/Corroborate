@@ -3,6 +3,8 @@
 | Path | What |
 |---|---|
 | `tests/api/` | API unit tests (`test_*.py`, `planned/`), `pytest.ini`, `requirements-test.txt`. No network; run inside the Docker `test` stage. |
+| `tests/api/access_matrix.py` | Role x endpoint table. `test_access_matrix.py` fails for a route without a declared access rule or row. |
+| `tests/stack/test_permissions_live.py` | The same table through the edge with real accounts; roles that cannot be created are skipped. |
 | `tests/edge/` | Edge-spoof suite (`test_edge_spoof.py`, marker `edge`). Hits the PUBLIC Caddy edge; needs the compose stack up. Skipped by default (`-m "not edge"`). |
 | `tests/api/test_ai_guards.py` | AI-code failure-mode guards (route auth walk, CORS, TrustedHost, docs/debug, error leak, header trust, secret defaults; AIR-04/06/09/12/21). Part of the unit run. |
 | `tests/config/` | Caddy / oauth2-proxy / Keycloak config invariants (AIR-15/16/17/18/22). Run via `tests/scripts/static/{caddy,oauth2-proxy,keycloak}.sh` (they supply the adapted Caddy JSON and pinned images). |

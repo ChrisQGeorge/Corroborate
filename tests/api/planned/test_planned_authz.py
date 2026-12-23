@@ -98,3 +98,116 @@ def test_client_never_enables_caches_or_batchcheck():
     o = client_options()
     assert o["check_query_cache"] is False and o["iterator_cache"] is False
     assert o["use_batch_check"] is False
+
+
+# ---- route level: object access and deny by default ---------------------------------------------------------------
+# Proposed seams: app.authz.get_authz (dependency returning the client with `check`), app.changes.get_store
+# (dependency) and app.changes.MemoryStore with add_change_request(id=, author=), add_fork(id=, maintainer=),
+# snapshot().
+D4 = "docs/design/04-security-and-threat-model.md"
+ALICE, BOB, MOD = ("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                   "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+
+
+def as_account(sub):
+    return {"X-Auth-Request-User": sub}
+
+
+def routes(monkeypatch, fga):
+    """(client, store) for the app with the authorisation client and the store replaced."""
+    get_authz = need("authz", "get_authz")
+    get_store, MemoryStore = need("changes", "get_store", "MemoryStore")
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    store = MemoryStore()
+    store.add_change_request(id="cr_a", author=ALICE)
+    store.add_change_request(id="cr_b", author=BOB)
+    store.add_fork(id="fork_a", maintainer=ALICE)
+    monkeypatch.setitem(app.dependency_overrides, get_authz, lambda: fga)
+    monkeypatch.setitem(app.dependency_overrides, get_store, lambda: store)
+    return TestClient(app, base_url="http://corroborate.test", raise_server_exceptions=False), store
+
+
+def grants():
+    return FakeFGA(allow={
+        (f"user:{ALICE}", "can_edit", "change_request:cr_a"), (f"user:{ALICE}", "can_close", "change_request:cr_a"),
+        (f"user:{MOD}", "can_close", "change_request:cr_a"), (f"user:{ALICE}", "can_edit", "fork:fork_a"),
+    })
+
+
+@mark(f"{D5} §1: change_request can_edit is the author; can_close is the author or a moderator")
+def test_user_cannot_edit_or_close_another_users_change_request(monkeypatch):
+    client, store = routes(monkeypatch, grants())
+    url, before = "/api/change-requests/cr_a", store.snapshot()
+    assert client.patch(url, json={"title": "t"}, headers=as_account(BOB)).status_code == 403
+    assert client.post(f"{url}/close", json={"reason": "r"}, headers=as_account(BOB)).status_code == 403
+    assert client.patch(url, json={"title": "t"}, headers=as_account(MOD)).status_code == 403
+    assert store.snapshot() == before
+    assert client.patch(url, json={"title": "t"}, headers=as_account(ALICE)).status_code == 200
+    assert client.post(f"{url}/close", json={"reason": "r"}, headers=as_account(MOD)).status_code == 200
+
+
+@mark(f"{D5} §1: fork can_edit is its maintainer")
+def test_user_cannot_edit_another_maintainers_fork(monkeypatch):
+    client, store = routes(monkeypatch, grants())
+    before = store.snapshot()
+    assert client.patch("/api/forks/fork_a", json={"title": "t"}, headers=as_account(BOB)).status_code == 403
+    assert store.snapshot() == before
+    assert client.patch("/api/forks/fork_a", json={"title": "t"}, headers=as_account(ALICE)).status_code == 200
+
+
+@mark(f"{D4} §3.4: the check names the requested object; a relation on one object gives nothing on another")
+def test_object_ids_are_checked_not_trusted(monkeypatch):
+    fga = grants()
+    client, store = routes(monkeypatch, fga)
+    before = store.snapshot()
+    other = client.patch("/api/change-requests/cr_b", json={"title": "t"}, headers=as_account(ALICE))
+    missing = client.patch("/api/change-requests/cr_zz", json={"title": "t"}, headers=as_account(ALICE))
+    assert other.status_code in (403, 404)
+    assert (other.status_code, other.json()) == (missing.status_code, missing.json())
+    assert (f"user:{ALICE}", "can_edit", "change_request:cr_b") in fga.calls
+    assert store.snapshot() == before
+
+
+@mark(f"{D4} §3.4: deny by default at the api layer: a changing route with no declared check is refused")
+def test_new_mutating_route_without_check_is_denied():
+    install_default_deny = need("authz", "install_default_deny")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app, done = FastAPI(), []
+
+    @app.post("/api/new")
+    def new():
+        done.append(1)
+        return {}
+
+    install_default_deny(app)
+    assert TestClient(app).post("/api/new", headers=as_account(ALICE)).status_code == 403
+    assert done == []
+
+
+@mark(f"{D4} §3.4: a route whose check cannot reach OpenFGA refuses and writes nothing")
+def test_route_denies_when_openfga_unreachable(monkeypatch):
+    client, store = routes(monkeypatch, FakeFGA(boom=True))
+    before = store.snapshot()
+    r = client.patch("/api/change-requests/cr_a", json={"title": "t"}, headers=as_account(ALICE))
+    assert r.status_code in (403, 503)
+    assert store.snapshot() == before
+
+
+@mark(f"{D4} §3.5: decisions are not cached; a revoked relation takes effect on the next request")
+def test_revoked_role_takes_effect_on_next_request(monkeypatch):
+    fga = grants()
+    client, _ = routes(monkeypatch, fga)
+    url = "/api/change-requests/cr_a"
+    assert client.patch(url, json={"title": "t"}, headers=as_account(ALICE)).status_code == 200
+    fga.allow.discard((f"user:{ALICE}", "can_edit", "change_request:cr_a"))
+    assert client.patch(url, json={"title": "u"}, headers=as_account(ALICE)).status_code == 403
+
+
+@mark(f"{D5} §1: a `blocked` account cannot review, whatever reviewer role it also holds")
+@pytest.mark.parametrize("has_role,blocked,expected", [(True, False, True), (True, True, False), (False, False, False)])
+def test_blocked_reviewer_cannot_review(has_role, blocked, expected):
+    may_review = need("authz", "may_review")
+    assert may_review(has_reviewer_relation=has_role, is_blocked=blocked) is expected

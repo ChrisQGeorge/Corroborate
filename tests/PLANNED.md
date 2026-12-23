@@ -9,7 +9,7 @@ The module and function names are **proposals made by the tests**, not decisions
 
 Run: `tests/scripts/test.sh` (unit stage; planned tests run as xfail). Show them: `pytest -c tests/api/pytest.ini -m planned -rx tests`. See what they fail on today: add `--runxfail`.
 
-Totals: **124 tests, 258 cases**; 255 api cases run in the unit stage, 3 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
+Totals: **135 tests, 278 cases**; 275 api cases run in the unit stage, 3 are edge (`edge` + `planned`, need a live session cookie, skip otherwise).
 
 Not covered by a test here because the repo's test image has no access to them (config, not code): Keycloak realm settings (refresh rotation, features-disabled list), Caddy rules (those are asserted live in `tests/edge/test_edge_headers.py` and `test_edge_spoof.py`), and the `.fga.yaml` model test from design 05 §3 (belongs with the future `authz/` directory).
 
@@ -23,6 +23,13 @@ Not covered by a test here because the repo's test image has no access to them (
 | `api/planned/test_planned_authz.py` | `test_scope_owner_sync_is_idempotent` | 1 | `docs/design/05-authorization-model.md` | §2 Tuple lifecycle: scope_owner rows mirror to scope#owner_group tuples, idempotently |
 | `api/planned/test_planned_authz.py` | `test_settings_require_openfga_outside_dev` | 2 | `docs/design/04-security-and-threat-model.md` | §3.5: OpenFGA url + preshared key are required outside dev (no defaults) |
 | `api/planned/test_planned_authz.py` | `test_client_never_enables_caches_or_batchcheck` | 1 | `docs/design/04-security-and-threat-model.md` | §3.5: Check query cache and iterator cache are OFF; BatchCheck is not used for decisions |
+| `api/planned/test_planned_authz.py` | `test_user_cannot_edit_or_close_another_users_change_request` | 1 | `docs/design/05-authorization-model.md` | §1: change_request can_edit is the author; can_close is the author or a moderator |
+| `api/planned/test_planned_authz.py` | `test_user_cannot_edit_another_maintainers_fork` | 1 | `docs/design/05-authorization-model.md` | §1: fork can_edit is its maintainer |
+| `api/planned/test_planned_authz.py` | `test_object_ids_are_checked_not_trusted` | 1 | `docs/design/04-security-and-threat-model.md` | §3.4: the check names the requested object |
+| `api/planned/test_planned_authz.py` | `test_new_mutating_route_without_check_is_denied` | 1 | `docs/design/04-security-and-threat-model.md` | §3.4: deny by default at the api layer |
+| `api/planned/test_planned_authz.py` | `test_route_denies_when_openfga_unreachable` | 1 | `docs/design/04-security-and-threat-model.md` | §3.4: a route whose check cannot reach OpenFGA refuses and writes nothing |
+| `api/planned/test_planned_authz.py` | `test_revoked_role_takes_effect_on_next_request` | 1 | `docs/design/04-security-and-threat-model.md` | §3.5: decisions are not cached |
+| `api/planned/test_planned_authz.py` | `test_blocked_reviewer_cannot_review` | 3 | `docs/design/05-authorization-model.md` | §1: a blocked account cannot review |
 | `api/planned/test_planned_bff_sessions.py` | `test_logout_everywhere_revokes_both_stores` | 1 | `docs/design/04-security-and-threat-model.md` | §3.3: 'log out everywhere' = Keycloak user-session revocation + Valkey purge for that sub |
 | `api/planned/test_planned_bff_sessions.py` | `test_logout_everywhere_route_requires_identity` | 1 | `docs/design/04-security-and-threat-model.md` | §3.3: route POST /api/me/logout-everywhere requires an identity and the CSRF gate |
 | `api/planned/test_planned_bff_sessions.py` | `test_session_wide_logout_procedure_steps` | 1 | `docs/design/06-operations.md` | §7: session-wide logout = rotate cookie_secret + flush Valkey + revoke Keycloak sessions |
@@ -45,6 +52,10 @@ Not covered by a test here because the repo's test image has no access to them (
 | `api/planned/test_planned_change_requests.py` | `test_big_diff_needs_moderator_ack` | 1 | `docs/design/03-contribution-and-review.md` | §4.5 Validation: >200 changed rows needs a moderator acknowledgement (soft limit) |
 | `api/planned/test_planned_change_requests.py` | `test_premise_cycle_rejected` | 1 | `docs/design/03-contribution-and-review.md` | §4.4 Validation: the premise graph must be a DAG |
 | `api/planned/test_planned_change_requests.py` | `test_verdict_terms_advise_not_block` | 1 | `docs/design/03-contribution-and-review.md` | §4.6 Validation: verdict-term lint is advisory (reviewer attention), never a block |
+| `api/planned/test_planned_change_requests.py` | `test_same_reviewer_approving_twice_concurrently_counts_once` | 1 | `docs/design/03-contribution-and-review.md` | §5: one reviewer counts once under concurrent approval |
+| `api/planned/test_planned_change_requests.py` | `test_two_simultaneous_approvals_merge_exactly_once` | 1 | `docs/design/03-contribution-and-review.md` | §3, §5: simultaneous approvals merge exactly once |
+| `api/planned/test_planned_change_requests.py` | `test_author_holding_reviewer_or_moderator_role_cannot_approve` | 8 | `docs/design/03-contribution-and-review.md` | §3: a second role does not let an author or proposer approve |
+| `api/planned/test_planned_change_requests.py` | `test_locked_scope_refuses_approval_and_merge_by_non_moderator` | 1 | `docs/design/03-contribution-and-review.md` | §8 Locks: no approval or merge by a non-moderator |
 | `api/planned/test_planned_data_store.py` | `test_prefixed_ulid_ids` | 9 | `docs/design/01-data-model.md` | §1.3 Stable opaque IDs: prefixed ULIDs generated by the app (CHAR(30)) |
 | `api/planned/test_planned_data_store.py` | `test_ids_unique_and_time_sortable` | 1 | `docs/design/01-data-model.md` | §1.3: IDs never repeat and sort by creation time (merge-safe, no auto-increment) |
 | `api/planned/test_planned_data_store.py` | `test_authorship_is_pseudonymous` | 4 | `docs/design/01-data-model.md` | §1.5/§1.1: created_by is a pseudonymous account id (acct_…), never an email or name |
