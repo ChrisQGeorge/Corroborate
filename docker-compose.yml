@@ -12,7 +12,8 @@
 #   db_net keycloak-keycloak-db      session_net oauth2-proxy-valkey
 # Overlays add: mail_net and mail_ui (dev, mailpit), egress (staging/prod, keycloak to the SMTP relay).
 # The membership is pinned by tests/config/test_compose_networks.py; a new service or network is added there too.
-# Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18, see docs/design/06-operations.md §9.
+# Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18 (keycloak: 2026-12-22),
+# see docs/design/06-operations.md §9.
 
 name: corroborate
 
@@ -91,7 +92,7 @@ services:
 
   keycloak:
     <<: *hardened
-    image: quay.io/keycloak/keycloak:26.6.4@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
     # NOT read_only: `start` (non-optimized) runs the Quarkus build step at boot and writes under /opt/keycloak.
     # TODO: bake an optimized image (kc.sh build) and then set read_only: true + tmpfs /tmp.
     # Runs as uid 1000 (image default); no capabilities needed.
@@ -106,8 +107,10 @@ services:
       - --http-enabled=true            # plain HTTP on internal networks only; TLS terminates at Caddy
       - --proxy-headers=xforwarded     # only caddy and oauth2-proxy share a network with this port (auth_net)
       - --health-enabled=true
-      # Features off = the 2026 CVE surface (Authorization Services/UMA, JWT grant, token exchange, device/CIBA, scripts ...).
-      - --features-disabled=authorization,admin-fine-grained-authz,jwt-authorization-grant,token-exchange,token-exchange-standard,token-exchange-external-internal,ciba,device-flow,docker,impersonation,kerberos,scripts,dpop,instagram-broker,ipa-tuura-federation,kubernetes-service-accounts,scim-api,spiffe,openapi,client-auth-federated,cimd,oid4vc-vci,oid4vc-vci-preauth-code,workflows,organization,identity-brokering-api
+      # Features off = the 2026 CVE surface (Authorization Services/UMA, JWT grant, token exchange, device/CIBA, scripts ...)
+      # and default features the app does not use. An unknown name stops the server at boot. After a version bump,
+      # compare serverinfo (tests/stack/test_keycloak_version_live.py pins the enabled set).
+      - --features-disabled=authorization,admin-fine-grained-authz,jwt-authorization-grant,token-exchange,token-exchange-standard,ciba,device-flow,docker,impersonation,kerberos,scripts,dpop,instagram-broker,ipa-tuura-federation,kubernetes-service-accounts,scim-api,spiffe,openapi,client-auth-federated,cimd,oid4vc-vci,oid4vc-vci-preauth-code,workflows,organization,identity-brokering-api,client-secret-rotation,step-up-authentication-saml,twitter-broker
     # File secrets -> env INSIDE the container only (Keycloak has no *_FILE options); never in the compose environment
     # block, so `docker inspect` does not show them. OAUTH2_PROXY_CLIENT_SECRET and KC_SMTP_PASSWORD are substituted
     # into the realm import (${...}); smtp_password is optional (dev has no SMTP auth).

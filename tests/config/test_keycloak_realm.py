@@ -18,7 +18,16 @@ from pathlib import Path
 
 import pytest
 
-REALM_FILE = Path(__file__).resolve().parents[2] / "keycloak" / "realm-corroborate.json"
+ROOT = Path(__file__).resolve().parents[2]
+REALM_FILE = ROOT / "keycloak" / "realm-corroborate.json"
+MIN_KEYCLOAK = (26, 8, 4)
+# The exact --features-disabled list. A change needs a matching look at serverinfo (test_keycloak_version_live.py).
+DISABLED_FEATURES = frozenset("""
+    admin-fine-grained-authz authorization ciba cimd client-auth-federated client-secret-rotation device-flow docker dpop
+    identity-brokering-api impersonation instagram-broker ipa-tuura-federation jwt-authorization-grant kerberos
+    kubernetes-service-accounts oid4vc-vci oid4vc-vci-preauth-code openapi organization scim-api scripts spiffe
+    step-up-authentication-saml token-exchange token-exchange-standard twitter-broker workflows
+""".split())
 PLACEHOLDER = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_.:\-]*\}$")
 
 # ---- allow-lists (reason + expires, both required) ---------------------------------------------------------------------
@@ -252,3 +261,35 @@ def test_unwanted_grants_stay_off(clients):
         a = c.get("attributes") or {}
         for k in ("oauth2.device.authorization.grant.enabled", "oidc.ciba.grant.enabled", "standard.token.exchange.enabled", "client_credentials.use_refresh_token"):
             assert a.get(k, "false") == "false", f"{c['clientId']}: {k} is on"
+
+
+def _keycloak_service_lines():
+    """The keycloak service block of the base compose file (text scan: these tests need no YAML library)."""
+    text = (ROOT / "docker-compose.yml").read_text()
+    m = re.search(r"^  keycloak:\n((?:(?:    .*)?\n)+)", text, re.M)
+    assert m, "no keycloak service in docker-compose.yml"
+    return m.group(1)
+
+
+def test_keycloak_image_pinned():
+    m = re.search(r"^    image: quay\.io/keycloak/keycloak:(\d+)\.(\d+)\.(\d+)@sha256:[0-9a-f]{64}$", _keycloak_service_lines(), re.M)
+    assert m, "keycloak image must be tag@sha256 digest"
+    assert tuple(map(int, m.groups())) >= MIN_KEYCLOAK, f"keycloak older than {MIN_KEYCLOAK}"
+
+
+def test_disabled_features_pinned():
+    found = re.findall(r"^      - --features-disabled=(\S+)", _keycloak_service_lines(), re.M)
+    assert len(found) == 1, "exactly one --features-disabled option is expected"
+    names = found[0].split(",")
+    assert len(names) == len(set(names)), "duplicate feature name"
+    assert set(names) == DISABLED_FEATURES, f"missing {sorted(DISABLED_FEATURES - set(names))}, extra {sorted(set(names) - DISABLED_FEATURES)}"
+    for overlay in ("dev", "staging", "prod"):
+        other = (ROOT / f"docker-compose.{overlay}.yml").read_text()
+        assert "keycloak/keycloak:" not in other and "--features" not in other, f"{overlay} overlay overrides the pinned image or features"
+
+
+def test_email_verified_before_credential_setup(realm):
+    """An imported realm keeps the priorities written here, so the server's own default order does not apply."""
+    order = {a["alias"]: a["priority"] for a in realm["requiredActions"]}
+    for later in ("UPDATE_PASSWORD", "CONFIGURE_TOTP"):
+        assert order["VERIFY_EMAIL"] < order[later], f"{later} would run before the email address is verified"

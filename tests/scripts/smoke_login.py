@@ -152,7 +152,8 @@ def register_path():
     # only send fields the form actually has
     fields = {k: v for k, v in fields.items() if f'name="{k}"' in reg.body}
     res = c.req("POST", urljoin(reg.url, unescape(fm.group(1))), urlencode(fields).encode(), {"Content-Type": "application/x-www-form-urlencoded"}, follow=True)
-    check("verify" in res.body.lower() or "verif" in res.url, "registration lands on 'verify your email' (verifyEmail enforced)", res.url)
+    check('name="password"' not in reg.body, "registration form asks for no password before the address is verified")
+    check("VERIFY_EMAIL" in res.url or "verify your email" in res.body.lower(), "registration lands on 'verify your email' (verifyEmail enforced)", res.url)
     link = None
     for _ in range(20):
         mp = Client()
@@ -168,6 +169,12 @@ def register_path():
     v = c.req("GET", link, follow=True)
     ok = urlsplit(v.url).path == "/app" or "verified" in v.body.lower() or v.status == 200
     check(ok, "verification link accepted", f"{v.status} {v.url}")
+    # The password is set only after the address is verified.
+    pm = re.search(r'<form[^>]*id="kc-passwd-update-form"[^>]*action="([^"]+)"', v.body) or re.search(r'<form[^>]*action="([^"]+)"[^>]*id="kc-passwd-update-form"', v.body)
+    if not check(bool(pm), "password form follows email verification", v.url): return
+    done = c.req("POST", urljoin(v.url, unescape(pm.group(1))), urlencode({"password-new": pw, "password-confirm": pw}).encode(),
+                 {"Content-Type": "application/x-www-form-urlencoded"}, follow=True)
+    check(urlsplit(done.url).path == "/app", "after setting the password the browser reaches /app", done.url)
     me = c.req("GET", f"{ORIGIN}/api/me")
     if me.status == 200:
         check(json.loads(me.body).get("user") == name, "freshly registered user reaches /api/me as themselves")

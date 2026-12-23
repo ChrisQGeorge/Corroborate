@@ -51,6 +51,16 @@ stored `id_token` (`backend_logout_url`), so the SPA does not need to build a Ke
 
 ## Keycloak
 
+- `--features-disabled` lists unused features, including ones that are on by default. An unknown name stops the server
+  at boot, so a version bump starts by checking every name. `tests/stack/test_keycloak_version_live.py` pins the enabled
+  set, and a new default feature fails it until reviewed.
+- Self-registration asks for no password. The user verifies the email address first and then sets one. The order comes
+  from the `requiredActions` priorities in the realm file, which an import takes as written.
+- `--import-realm` skips a realm that already exists: a change to the realm file does not reach an existing database.
+- An upgrade migrates the database one way, so rolling back means restoring a backup. `tests/stack/upgrade-keycloak.sh`
+  rehearses the upgrade from the previous version on a copy of a volume. Locked-out state held in memory by 26.6 is not
+  carried over; from 26.8 login failures are stored in the database.
+- 26.8 requires a successful STARTTLS upgrade when `KC_SMTP_STARTTLS` is true: a relay without STARTTLS gets no mail.
 - Direct access grants are off for the application client. The master realm keeps Keycloak's default `admin-cli`
   grant, which the administrative scripts use.
 - No identity providers are configured and `identity-brokering-api` is disabled. The `manage-account-links` role has
