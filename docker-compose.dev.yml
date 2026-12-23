@@ -15,6 +15,11 @@ secrets:
   oauth2_proxy_client_secret: {file: ./secrets/dev/oauth2_proxy_client_secret}
   oauth2_proxy_cookie_secret: {file: ./secrets/dev/oauth2_proxy_cookie_secret}
 
+networks:
+  mail_net:            # keycloak to mailpit SMTP
+    internal: true
+  mail_ui: {}          # only to publish the mailpit UI port; nothing else joins it
+
 services:
   caddy:
     environment:
@@ -35,6 +40,7 @@ services:
       KC_SMTP_STARTTLS: ""
     depends_on:
       mailpit: {condition: service_started}
+    networks: [mail_net]
 
   api:
     environment:
@@ -53,7 +59,7 @@ services:
       # DEV ONLY: unauthenticated inbox for everything the stack mails (verification links!). Not behind Caddy.
       # Set MAILPIT_BIND=127.0.0.1 in .env if the LAN must not see it.
       - "${MAILPIT_BIND:-0.0.0.0}:${MAILPIT_PORT:-8025}:8025"
-    networks: [edge, internal]     # edge only to publish the UI port; SMTP 1025 stays internal
+    networks: [mail_net, mail_ui]
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
       interval: 10s

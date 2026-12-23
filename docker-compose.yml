@@ -6,7 +6,12 @@
 # (so each env gets its own volumes/networks), and every dev-only service (mailpit lives ONLY in the dev overlay).
 # Secrets reach containers as files under /run/secrets/<name> in EVERY env (dev sources them from .env, staging/prod
 # from ./secrets/<env>/); nothing secret is placed in a container's environment block.
-# Networks: `edge` publishes ports (caddy only; mailpit in dev); `internal` is internal:true (no egress, no published ports).
+# Networks: one per trust link. Only `edge` publishes ports (caddy). All others here are internal:true (no egress, no
+# published ports), so a service reaches only what it shares a network with:
+#   web_net caddy-web      api_net caddy-api      auth_net caddy, oauth2-proxy, keycloak
+#   db_net keycloak-keycloak-db      session_net oauth2-proxy-valkey
+# Overlays add: mail_net and mail_ui (dev, mailpit), egress (staging/prod, keycloak to the SMTP relay).
+# The membership is pinned by tests/config/test_compose_networks.py; a new service or network is added there too.
 # Image pins are tag@digest (digest wins; the tag is for humans). Resolved 2026-12-18, see docs/design/06-operations.md §9.
 
 name: corroborate
@@ -18,7 +23,15 @@ x-hardened: &hardened
 
 networks:
   edge: {}
-  internal:
+  web_net:
+    internal: true
+  api_net:
+    internal: true
+  auth_net:
+    internal: true
+  db_net:
+    internal: true
+  session_net:
     internal: true
 
 # Secret SOURCES (environment: or file:) are defined by each overlay; services only name them here.
@@ -45,7 +58,7 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks: [edge, internal]
+    networks: [edge, web_net, api_net, auth_net]
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 $${PUBLIC_PORT}"]
       interval: 10s
@@ -69,7 +82,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/kc_db_password
     secrets: [kc_db_password]
     volumes: ["keycloak_db:/var/lib/postgresql/data"]
-    networks: [internal]
+    networks: [db_net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
       interval: 5s
@@ -90,8 +103,8 @@ services:
       - --db-username=keycloak
       - --hostname=https://${PUBLIC_HOSTPORT:?set PUBLIC_HOSTPORT}/auth
       - --http-relative-path=/auth
-      - --http-enabled=true            # plain HTTP, internal network only; TLS terminates at Caddy
-      - --proxy-headers=xforwarded     # trusted because only Caddy can reach this port (internal network)
+      - --http-enabled=true            # plain HTTP on internal networks only; TLS terminates at Caddy
+      - --proxy-headers=xforwarded     # only caddy and oauth2-proxy share a network with this port (auth_net)
       - --health-enabled=true
       # Features off = the 2026 CVE surface (Authorization Services/UMA, JWT grant, token exchange, device/CIBA, scripts ...).
       - --features-disabled=authorization,admin-fine-grained-authz,jwt-authorization-grant,token-exchange,token-exchange-standard,token-exchange-external-internal,ciba,device-flow,docker,impersonation,kerberos,scripts,dpop,instagram-broker,ipa-tuura-federation,kubernetes-service-accounts,scim-api,spiffe,openapi,client-auth-federated,cimd,oid4vc-vci,oid4vc-vci-preauth-code,workflows,organization,identity-brokering-api
@@ -120,7 +133,7 @@ services:
       KC_SSL_REQUIRED: ${KC_SSL_REQUIRED:-external}
     volumes:
       - ./keycloak/realm-corroborate.json:/opt/keycloak/data/import/realm-corroborate.json:ro
-    networks: [internal]
+    networks: [auth_net, db_net]
     healthcheck:
       # image has no curl: bash /dev/tcp against the management port (9000, health lives under the relative path)
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": \"UP\"' <&3"]
@@ -140,7 +153,7 @@ services:
     secrets: [valkey_password]
     command: ["sh", "-c", "exec valkey-server --requirepass \"$$(cat /run/secrets/valkey_password)\" --appendonly yes --dir /data --protected-mode yes"]
     volumes: ["valkey_data:/data"]
-    networks: [internal]
+    networks: [session_net]
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/valkey_password)\" valkey-cli ping | grep -q PONG"]
       interval: 5s
@@ -174,7 +187,7 @@ services:
       OAUTH2_PROXY_WHITELIST_DOMAINS: ${PUBLIC_HOSTPORT}
     volumes:
       - ./oauth2-proxy/oauth2-proxy.cfg:/etc/oauth2-proxy/oauth2-proxy.cfg:ro
-    networks: [internal]
+    networks: [auth_net, session_net]
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4180/ping"]
       interval: 10s
@@ -191,7 +204,7 @@ services:
     tmpfs: ["/tmp"]
     environment:
       ALLOWED_HOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST},api   # APP_ENV comes from the overlay
-    networks: [internal]
+    networks: [api_net]
     # healthcheck: defined by the api Dockerfile (HEALTHCHECK on /healthz over localhost).
 
   web:
@@ -199,8 +212,8 @@ services:
     build: ./web
     read_only: true
     tmpfs: ["/tmp"]
-    networks: [internal]
+    networks: [web_net]
     # healthcheck: defined by the web Dockerfile.
 
 # TODO: openfga (>=1.18, caches OFF, own postgres datastore, NOT mysql/dolt)
-# TODO: dolt (sql-server, internal network only)
+# TODO: dolt (sql-server, on an internal network shared only with the api)

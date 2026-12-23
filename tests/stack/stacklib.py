@@ -5,6 +5,7 @@ with free host ports, freshly generated secrets and an env file in a private tem
 .env and secrets/ are never read or written. The rendered configuration is checked before anything starts.
 """
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -23,6 +24,10 @@ ROOT = HERE.parent.parent
 PREFIX = "cbtest-"
 NAME_RE = re.compile(r"cbtest-[a-z0-9][a-z0-9-]{0,40}")
 DEV_PORTS = {8443, 8025}
+# Explicit per-network subnets: docker's default address pools hold only a few dozen networks. The range stays inside
+# 172.16.0.0/12, which oauth2-proxy's trusted_proxy_ips covers.
+SUBNET_POOL = ipaddress.ip_network("172.30.0.0/15")
+SUBNET_PREFIX = 28
 COMPOSE_FILES = [ROOT / "docker-compose.yml", ROOT / "docker-compose.dev.yml", HERE / "compose.test.yml"]
 
 
@@ -85,6 +90,44 @@ def free_ports(count: int) -> list:
         for s in socks:
             s.close()
     return ports
+
+
+def used_subnets() -> list:
+    """IPv4 ranges already taken by docker networks or host routes."""
+    found = []
+    ids = docker("network", "ls", "-q").stdout.split()
+    if ids:  # a network removed between the two calls only drops out of the output
+        for net in json.loads(docker("network", "inspect", *ids, check=False).stdout or "[]"):
+            found += [c.get("Subnet") for c in (net.get("IPAM") or {}).get("Config") or []]
+    try:
+        routes = subprocess.run(["ip", "-4", "route"], capture_output=True, text=True).stdout
+    except OSError:  # no iproute2: docker rejects an overlap and `up` retries
+        routes = ""
+    found += [w for line in routes.splitlines() for w in line.split()[:2] if w[:1].isdigit()]
+    out = []
+    for item in filter(None, found):
+        net = ipaddress.ip_network(item, strict=False)
+        if net.version == 4:
+            out.append(net)
+    return out
+
+
+def free_subnets(count: int, used: list, start: int = None) -> list:
+    """`count` unused blocks from the pool, searched from a random position so that parallel instances rarely meet."""
+    size = 2 ** (32 - SUBNET_PREFIX)
+    total = SUBNET_POOL.num_addresses // size
+    start = secrets.randbelow(total) if start is None else start
+    out = []
+    for i in range(total):
+        if len(out) == count:
+            break
+        address = SUBNET_POOL.network_address + ((start + i) % total) * size
+        block = ipaddress.ip_network(f"{address}/{SUBNET_PREFIX}")
+        if not any(block.overlaps(u) for u in used):
+            out.append(str(block))
+    if len(out) < count:
+        raise StackError(f"no {count} free /{SUBNET_PREFIX} subnets left in {SUBNET_POOL}")
+    return out
 
 
 def read_env(path: Path) -> dict:
@@ -296,6 +339,17 @@ def prepare(name: str, extra_files: list = ()) -> Stack:
     write_env(env_file, values)
     stack = Stack(env_file)
 
+    # Every network the rendered files use gets its own subnet.
+    names = sorted(render(stack).get("networks") or {})
+    lines = ["networks:"]
+    for key, subnet in zip(names, free_subnets(len(names), used_subnets())):
+        lines.append(f'  {key}: {{ipam: {{config: [{{subnet: "{subnet}"}}]}}}}')
+    subnets = state / "networks.yml"
+    subnets.write_text("\n".join(lines) + "\n")
+    values["COMPOSE_FILE"] = ":".join(map(str, [*files, override, subnets]))
+    write_env(env_file, values)
+    stack = Stack(env_file)
+
     cfg = render(stack)
     check_config(cfg, name, bind, {int(values[k]) for k in port_vars}, state)
     built = [s for s, spec in cfg["services"].items() if spec.get("build")]
@@ -323,7 +377,7 @@ def up(label: str = "", extra_files: list = (), keep_on_failure: bool = False, a
                 stack.ca.chmod(0o644)
                 return stack
             text = log.read_text(errors="replace")
-            collision = "port is already allocated" in text or "address already in use" in text
+            collision = any(s in text for s in ("port is already allocated", "address already in use", "Pool overlaps"))
             logs = stack.compose("logs", "--no-color", "--tail=60", check=False).stdout
         except BaseException:
             if not keep_on_failure:

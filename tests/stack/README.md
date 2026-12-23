@@ -18,7 +18,8 @@ Requirements: docker with Compose 2.24 or later, Python 3.10 or later with `venv
 - Compose project `cbtest-[label-]<random>`. Other names are refused, including `corroborate`.
 - Free host ports, bound to `127.0.0.1`. `STACK_BIND=<address>` publishes the edge on another address; Mailpit stays on
   `127.0.0.1`.
-- Its own volumes, networks and built images.
+- Its own volumes, networks and built images. Each network gets a /28 subnet from `172.30.0.0/15` that overlaps no
+  existing docker network or host route, so parallel instances do not exhaust docker's default address pools.
 - A directory under `/tmp/corroborate-stack-<uid>/` (`STACK_BASE` overrides it) holding the generated env file, secrets,
   the CA certificate and `up.log`.
 

@@ -1,10 +1,11 @@
 """Identity from the oauth2-proxy hop.
 
-TRUST BOUNDARY: the api is never published. The only route to it is Caddy, which (1) strips every
-client-supplied X-Auth-Request-* / X-Forwarded-* header, (2) runs forward_auth against oauth2-proxy,
-and (3) copies ONLY X-Auth-Request-User/-Email from oauth2-proxy's reply onto the proxied request.
-So a header that reaches us was set by oauth2-proxy or not at all. We deliberately add no shared
-secret on top (keep it simple); tests/edge/test_edge_spoof.py proves the public edge drops spoofed values.
+TRUST BOUNDARY: the api publishes no port and shares a network only with the edge (Caddy), which (1) strips every
+client-supplied X-Auth-Request-* / X-Forwarded-* header, (2) runs forward_auth against oauth2-proxy, and (3) copies
+ONLY the identity headers from oauth2-proxy's reply onto the proxied request. The api checks no shared secret, so the
+boundary is that network membership, pinned by tests/config/test_compose_networks.py and
+tests/stack/test_network_isolation_live.py. A process on the docker host can still reach container addresses.
+tests/edge/test_edge_spoof.py checks that the public edge drops spoofed values.
 """
 from dataclasses import dataclass
 

@@ -9,6 +9,21 @@ userinfo and logout calls go to `http://keycloak:8080/auth/...` on the internal 
 into the proxy or aliasing the public hostname internally. Because of this call, the realm's `sslRequired` setting is
 `external`; `all` requires moving the back-channel to TLS first.
 
+## Networks
+
+The compose files declare one network per link between services, so a service reaches only what it shares a network
+with. Only `caddy` shares one with `api` and `web`, only `keycloak` with `keycloak-db`, and only `oauth2-proxy` with
+`valkey`. `auth_net` holds `caddy`, `oauth2-proxy` and `keycloak`, which all call each other. The API checks no shared
+secret on the identity headers: the boundary is this membership. It does not cover processes on the docker host, which
+can reach container addresses.
+
+`tests/config/test_compose_networks.py` pins the membership per environment, and
+`tests/stack/test_network_isolation_live.py` probes a running instance. A new service or network is added to the
+tables in the first file.
+
+In staging and prod, `keycloak` also joins `egress`, its only route to the external SMTP relay. `egress` publishes no
+ports and no other service joins it. It does not restrict which hosts `keycloak` may contact.
+
 ## Username header
 
 oauth2-proxy places the subject UUID in `X-Auth-Request-User`. Caddy's `copy_headers` renames

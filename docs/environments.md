@@ -13,6 +13,10 @@ project name (so volumes/networks never collide).
 | mail | Mailpit (dev overlay only) | real relay (`KC_SMTP_*`, `smtp_password`) | same |
 | test user | yes (`tests/scripts/seed-test-user.sh`) | no | no |
 | API `APP_ENV` | dev | staging | prod |
+| extra networks | `mail_net`, `mail_ui` (Mailpit) | `egress` (Keycloak to the SMTP relay) | same as staging |
+
+The network layout is described in [`implementation-notes.md`](implementation-notes.md#networks). `docker compose up -d`
+recreates the networks of an existing stack; volumes are unaffected.
 
 `tests/scripts/seed-test-user.sh` and `tests/scripts/export-ca.sh` are development tools and do not check which
 environment they are run against.

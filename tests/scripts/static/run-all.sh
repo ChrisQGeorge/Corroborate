@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Run every static scanner and AI-code lint gate (or a chosen few). Usage: run-all.sh [--only <tool>[,<tool>]] [--fail-on LOW|MEDIUM|HIGH|CRITICAL] [--no-build]
-# tools: pip-audit osv-scanner npm-audit trivy-images hadolint bandit semgrep gitleaks | ruff mypy eslint semgrep-test deps-exist caddy oauth2-proxy keycloak checkov trivy-config pytest-guards
+# tools: pip-audit osv-scanner npm-audit trivy-images hadolint bandit semgrep gitleaks | ruff mypy eslint semgrep-test deps-exist caddy compose oauth2-proxy keycloak checkov trivy-config pytest-guards
 # Exit: 0 clean at threshold, 1 findings >= threshold in any tool, 2 a tool errored (a tool error is never reported as clean).
 # Summary: appended to $GITHUB_STEP_SUMMARY when set, always printed; full JSON/markdown in $STATIC_OUT (default /tmp/corroborate-static).
 set -uo pipefail
 D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ALL=(pip-audit osv-scanner npm-audit trivy-images hadolint bandit semgrep gitleaks
-     ruff mypy eslint semgrep-test deps-exist caddy oauth2-proxy keycloak checkov trivy-config pytest-guards)
+     ruff mypy eslint semgrep-test deps-exist caddy compose oauth2-proxy keycloak checkov trivy-config pytest-guards)
 only=(); extra=()
 while [[ $# -gt 0 ]]; do case $1 in
   --only) IFS=, read -ra only <<<"$2"; shift 2;;

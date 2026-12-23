@@ -14,6 +14,9 @@ secrets:
   oauth2_proxy_cookie_secret: {file: ./secrets/staging/oauth2_proxy_cookie_secret}
   smtp_password: {file: ./secrets/staging/smtp_password}      # empty file if the relay needs no auth
 
+networks:
+  egress: {}           # keycloak's route to the external SMTP relay; no published ports
+
 services:
   caddy:
     environment:
@@ -27,6 +30,7 @@ services:
 
   keycloak:
     secrets: [smtp_password]
+    networks: [egress]
     environment:
       KC_SMTP_HOST: ${KC_SMTP_HOST:?set KC_SMTP_HOST in .env.staging}
       KC_SMTP_PORT: ${KC_SMTP_PORT:?set KC_SMTP_PORT}
