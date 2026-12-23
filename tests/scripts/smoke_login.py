@@ -160,7 +160,7 @@ def register_path():
         for msg in lst.get("messages", []):
             if any(email == t.get("Address") for t in msg.get("To", [])):
                 full = json.loads(mp.req("GET", f"{MAILPIT}/api/v1/message/{msg['ID']}").body)
-                mm = re.search(r'https://corroborate\.test:8443/auth/[^\s"<>]*action-token[^\s"<>]*', full.get("Text", "") + full.get("HTML", ""))
+                mm = re.search(re.escape(ORIGIN) + r'/auth/[^\s"<>]*action-token[^\s"<>]*', full.get("Text", "") + full.get("HTML", ""))
                 if mm: link = unescape(mm.group(0)).rstrip(".")
         if link: break
         time.sleep(1)
