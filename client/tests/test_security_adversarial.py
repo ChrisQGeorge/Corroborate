@@ -75,6 +75,13 @@ def make_zip(*entries, compression=zipfile.ZIP_DEFLATED):
     return buffer.getvalue()
 
 
+def as_given(name: str) -> zipfile.ZipInfo:
+    """An entry with exactly this name. On Windows, ZipInfo(name) would turn \\ into /."""
+    info = zipfile.ZipInfo()
+    info.filename = name
+    return info
+
+
 def post_routes(app):
     """Every POST route with real ids filled in."""
     values = {
@@ -381,7 +388,7 @@ GOOD = f'id = "{DOC}"\ntitle = "from zip"\n'
 )
 def test_unexpected_names_are_refused(name):
     with pytest.raises(transfer.ImportRefused):
-        transfer.read_zip(make_zip(("collection.toml", INFO), (name, GOOD)))
+        transfer.read_zip(make_zip(("collection.toml", INFO), (as_given(name), GOOD)))
 
 
 @pytest.mark.parametrize("mode", [stat.S_IFLNK, stat.S_IFIFO, stat.S_IFCHR, stat.S_IFDIR])

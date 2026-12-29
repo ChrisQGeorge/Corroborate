@@ -55,6 +55,13 @@ def make_zip(*entries, info=INFO) -> bytes:
     return buffer.getvalue()
 
 
+def as_given(name: str) -> zipfile.ZipInfo:
+    """An entry with exactly this name. On Windows, ZipInfo(name) would turn \\ into /."""
+    info = zipfile.ZipInfo()
+    info.filename = name
+    return info
+
+
 def refused(data, reason):
     with pytest.raises(transfer.ImportRefused, match=reason):
         transfer.read_zip(data)
@@ -133,7 +140,7 @@ def test_a_damaged_local_file_or_a_cycle_writes_nothing(root, empty):
     ],
 )  # fmt: skip
 def test_unexpected_names_are_refused(name):
-    refused(make_zip((name, BODY)), "not a collection file")
+    refused(make_zip((as_given(name), BODY)), "not a collection file")
 
 
 def entry(mode=0, method=zipfile.ZIP_DEFLATED) -> zipfile.ZipInfo:
