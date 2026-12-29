@@ -1,18 +1,26 @@
 """Attempts to break each security rule."""
 
+import ast
 import contextlib
 import io
+import os
 import re
+import socket
+import stat
 import tempfile
+import threading
+import time
 import warnings
 import zipfile
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from corroborate import export, store, transfer
+from corroborate import cli, export, store, transfer
 from corroborate.model import (
+    MAX_FILE_BYTES,
     Comment,
     Document,
     Exhibit,
@@ -25,6 +33,7 @@ from corroborate.web.app import create_app
 
 PORT = 8765
 OWN = f"http://127.0.0.1:{PORT}"
+PACKAGE = Path(__file__).parent.parent / "corroborate"
 DOC = "doc-" + "a" * 16
 OTHER_DOC = "doc-" + "c" * 16
 INQ = "inq-" + "b" * 16
@@ -64,6 +73,13 @@ def make_zip(*entries, compression=zipfile.ZIP_DEFLATED):
         for name, content in entries:
             zipped.writestr(name, content)
     return buffer.getvalue()
+
+
+def as_given(name: str) -> zipfile.ZipInfo:
+    """An entry with exactly this name. On Windows, ZipInfo(name) would turn \\ into /."""
+    info = zipfile.ZipInfo()
+    info.filename = name
+    return info
 
 
 def post_routes(app):
@@ -350,3 +366,255 @@ def test_download_names_come_from_ids_only(client):
     for ending in ("md", "zip"):
         disposition = client.get(f"/inquiries/{INQ}/export.{ending}").headers["content-disposition"]
         assert disposition == f'attachment; filename="ab-c-exe-{INQ}.{ending}"'
+
+
+# Zip import
+
+
+GOOD = f'id = "{DOC}"\ntitle = "from zip"\n'
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../collection.toml", "/collection.toml", "C:/collection.toml", "C:collection.toml",
+        f"documents\\{DOC}.toml", f"documents/../{DOC}.toml", f"./documents/{DOC}.toml",
+        f"documents//{DOC}.toml", f"documents/{DOC}.toml.", f"documents/{DOC}.toml ",
+        f"documents/{DOC}.TOML", f"Documents/{DOC}.toml", f"documents/{DOC.upper()}.toml",
+        "documents/CON.toml", "documents/nul", "aux.toml", "collection.toml:stream",
+        "collection.toml\n", f"documents/{DOC}.toml/", "documents/sub/", "\uff0e\uff0e/x",
+        f"\\\\server\\share\\{DOC}.toml",
+    ],
+)
+def test_unexpected_names_are_refused(name):
+    with pytest.raises(transfer.ImportRefused):
+        transfer.read_zip(make_zip(("collection.toml", INFO), (as_given(name), GOOD)))
+
+
+@pytest.mark.parametrize("mode", [stat.S_IFLNK, stat.S_IFIFO, stat.S_IFCHR, stat.S_IFDIR])
+def test_links_and_special_files_are_refused(mode):
+    entry = zipfile.ZipInfo(f"documents/{DOC}.toml")
+    entry.external_attr = (mode | 0o777) << 16
+    with pytest.raises(transfer.ImportRefused, match="link or special"):
+        transfer.read_zip(make_zip((entry, "/etc/passwd")))
+
+
+def test_the_same_name_twice_is_refused():
+    with pytest.raises(transfer.ImportRefused, match="twice"):
+        transfer.read_zip(make_zip(("collection.toml", INFO), ("collection.toml", INFO)))
+
+
+@pytest.mark.parametrize("claimed", [0, 10, 2**31])
+def test_bomb_with_a_lying_size(claimed):
+    data = bytearray(make_zip(("collection.toml", b"#" * 30_000_000)))
+    real = (30_000_000).to_bytes(4, "little")
+    assert data.count(real) == 2  # local header and central directory
+    data = bytes(data).replace(real, claimed.to_bytes(4, "little"))
+    with pytest.raises(transfer.ImportRefused):
+        transfer.read_zip(data)
+
+
+def test_total_size_and_file_count_limits():
+    big = b"#" * MAX_FILE_BYTES
+    names = [f"documents/doc-{i:016x}.toml" for i in range(2001)]
+    with pytest.raises(transfer.ImportRefused, match="too much data"):
+        transfer.read_zip(make_zip(*[(n, big) for n in names[:51]]))
+    with pytest.raises(transfer.ImportRefused, match="too many files"):
+        transfer.read_zip(make_zip(*[(n, "") for n in names]))
+
+
+def test_apply_without_the_preview_it_names_writes_nothing(client, root):
+    token = client.app.state.token
+    zipped = make_zip(("collection.toml", INFO), (f"documents/{DOC}.toml", GOOD))
+    client.post("/import", data={"token": token}, files={"file": ("a.zip", zipped)})
+    before = snapshot(root)
+    stale = client.post("/import/apply", data={"token": token, "import_id": "x", "replace": DOC})
+    assert stale.status_code == 409 and snapshot(root) == before
+
+
+def test_import_never_replaces_an_unticked_record(client, root):
+    token = client.app.state.token
+    zipped = make_zip(("collection.toml", INFO), (f"documents/{DOC}.toml", GOOD))
+    page = client.post("/import", data={"token": token}, files={"file": ("a.zip", zipped)})
+    import_id = re.search(r'name="import_id" value="(\w+)"', page.text)[1]
+    before = snapshot(root)
+    client.post("/import/apply", data={"token": token, "import_id": import_id})
+    assert snapshot(root) == before
+
+
+# Hostile TOML, ids and paths
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"a = " + b"[" * 100_000, b"a = " + b"{a=" * 100_000, b"[" + b"a." * 50_000 + b"a]",
+        b"a." * 50_000 + b"a = 1", b"x = {" + b'"a" . ' * 50_000 + b"a = 1}", b"\xff\xfe\x00",
+        b"format = " + b"9" * 100_000, b"#" * (MAX_FILE_BYTES + 1), b'title = "' + b"a" * 600 + b'"',
+    ],
+    ids=str.split("arrays tables header key quoted-key binary number size title"),  # short, for Windows
+)
+def test_hostile_toml_is_an_ordinary_error(data):
+    with pytest.raises(ValueError):
+        store.parse_record("collection", data)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b'a = "' + b'\\"' * 400_000, b'a = """' + b'\\"""' * 200_000, b"a = " + b"'''" * 100_000,
+     b'x = """a""""\n' + b"a." * 50_000 + b"a = 1", b'x = {y = """a"""", ' + b"a." * 50_000 + b"a = 1}",
+     b'a="""' + b'\n\\"""' * 40_000 + b"\\"],  # once quadratic: minutes, not milliseconds
+    ids=str.split("quotes multiline literal after-string inline lone-backslash"),
+)
+def test_string_blanking_stays_quick_and_hides_no_key(data):
+    started = time.monotonic()
+    with pytest.raises(ValueError):
+        store.parse_record("collection", data)
+    assert time.monotonic() - started < 5
+
+
+HUGE_REVISION = f'id = "{DOC}"\ntitle = "t"\nrevision = 0x{"f" * 5000}\n'
+
+
+@pytest.mark.parametrize("path", [f"/documents/{DOC}", "/export.zip"])
+def test_a_giant_revision_does_not_break_pages(client, root, path):
+    (root / "documents" / f"{DOC}.toml").write_text(HUGE_REVISION, encoding="utf-8")
+    assert client.get(path).status_code < 500
+
+
+def test_text_that_looks_like_a_dotted_key_can_be_saved(client):
+    document = store.load_collection(client.app.state.root).documents[DOC]
+    response = client.post(
+        f"/documents/{DOC}",
+        data={"token": client.app.state.token, "version": store.version_of(document), "title": "d",
+              "notes": "first\n" + "1." * 40},
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("bad", ["../x", "doc-../../etc", DOC + "/..", DOC + "\n", DOC.upper()])
+def test_ids_that_are_not_ids_never_become_paths(root, bad):
+    with pytest.raises(ValueError):
+        store.record_path(root, bad)
+
+
+@pytest.mark.parametrize(
+    "path", ["/static/../app.py", "/static/%2e%2e/app.py", "/static/..%2fsecurity.py",
+             "/static/%2fetc/passwd", "/static/..%5capp.py", "/documents/..%2f..%2fcollection"]
+)
+def test_urls_cannot_leave_their_folder(client, path):
+    assert client.get(path).status_code == 404
+
+
+def test_links_inside_the_collection_are_not_followed(root, tmp_path):
+    secret = tmp_path / "secret.toml"
+    secret.write_text(GOOD.replace(DOC, OTHER_DOC), encoding="utf-8")
+    link = root / "documents" / f"{OTHER_DOC}.toml"
+    try:
+        link.symlink_to(secret)
+    except OSError:
+        pytest.skip("cannot make links here")
+    assert OTHER_DOC not in store.load_collection(root).documents
+    with pytest.raises(store.StoreError):
+        store.save_record(root, Document(id=OTHER_DOC, title="x"))
+    assert "from zip" in secret.read_text(encoding="utf-8")
+
+
+# Writes
+
+
+def test_a_failed_write_keeps_the_old_file(root, monkeypatch):
+    before = snapshot(root)
+
+    def fail(*_):
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(store.StoreError):
+        store.save_record(root, Document(id=DOC, revision=1, title="new"))
+    assert snapshot(root) == before
+
+
+def test_two_processes_saving_at_once_do_not_both_succeed(root, monkeypatch):
+    # Two launches on one collection are two processes (the second takes another port).
+    # Threads stand in for them; the barrier holds both between the check and the write.
+    barrier, write, saved = threading.Barrier(2, timeout=2), store.write_record, []
+
+    def slow_write(*args):
+        barrier.wait()
+        write(*args)
+
+    def save(title):
+        try:
+            saved.append(store.save_record(root, Document(id=DOC, revision=1, title=title)))
+        except (store.StoreError, threading.BrokenBarrierError):
+            pass
+
+    monkeypatch.setattr(store, "write_record", slow_write)
+    threads = [threading.Thread(target=save, args=(title,)) for title in ("one", "two")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(saved) < 2
+
+
+def test_a_hand_edit_is_not_silently_overwritten(client, root):
+    path = root / "documents" / f"{DOC}.toml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('title = "d"', 'title = "edited by hand"'), encoding="utf-8")
+    client.post(f"/documents/{DOC}",
+                data={"token": client.app.state.token, "revision": "1", "title": "from old page"})
+    assert "edited by hand" in path.read_text(encoding="utf-8")
+
+
+# No outbound requests, loopback only
+
+
+def test_the_whole_app_opens_no_connection(root, monkeypatch):
+    for name in ("OTEL_EXPORTER_OTLP_ENDPOINT", "FASTAPI_TELEMETRY"):
+        monkeypatch.setenv(name, "http://192.0.2.1:4318")
+    client = TestClient(create_app(root, PORT), base_url=OWN, headers={"origin": OWN})
+    attempts = []
+    real = socket.socket.connect
+
+    def connect(sock, address):
+        # Windows builds the event loop's own wake-up pipe over loopback.
+        if not str(address[0]).startswith("127."):
+            attempts.append(address)
+        return real(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: attempts.append(a))
+    store.save_record(root, Document(id=OTHER_DOC, title="t", url="https://e.example/x"))
+    with client:
+        for path in ("/", f"/documents/{OTHER_DOC}", f"/inquiries/{INQ}/export.md", "/export.zip"):
+            assert client.get(path).status_code == 200
+    assert attempts == []
+
+
+def test_no_network_client_is_imported():
+    banned = {"httpx", "requests", "urllib", "http", "aiohttp", "smtplib", "ftplib", "subprocess"}
+    for path in PACKAGE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names = [node.module]
+            assert not banned & {name.split(".")[0] for name in names}, path
+
+
+def test_pages_name_no_other_site():
+    for path in (PACKAGE / "web").rglob("*"):
+        if path.suffix in (".html", ".css"):
+            text = path.read_text(encoding="utf-8")
+            assert not re.search(r"(src|href|action)=[\"']?(https?:)?//|@import|url\(", text), path
+
+
+def test_the_server_socket_is_loopback_only():
+    sock = cli._listen(None)
+    try:
+        assert sock.getsockname()[0] == "127.0.0.1"
+    finally:
+        sock.close()
