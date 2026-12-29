@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Edit: {{ inquiry.title }} - Corroborate{% endblock %}
+{% block content %}
+  {% macro target_options(selected) %}
+    <optgroup label="Documents">
+      {% for d in documents %}
+        <option value="{{ d.id }}"{% if d.id == selected %} selected{% endif %}>{{ d.title }}</option>
+      {% endfor %}
+    </optgroup>
+    <optgroup label="Inquiries (their conclusion)">
+      {% for i in citable %}
+        <option value="{{ i.id }}"{% if i.id == selected %} selected{% endif %}>{{ i.title }}</option>
+      {% endfor %}
+    </optgroup>
+    {# Kept as a choice, so saving does not silently point the exhibit somewhere else. #}
+    {% if selected and selected not in collection.documents
+          and selected not in citable|map(attribute="id") %}
+      <option value="{{ selected }}" selected>
+        {{ collection.inquiries[selected].title if selected in collection.inquiries else selected }}
+        (cannot be chosen again)</option>
+    {% endif %}
+  {% endmacro %}
+  {% macro letter_boxes(name, used) %}
+    {% set letters = inquiry.exhibits|map(attribute="letter")|list %}
+    {% for letter in letters %}
+      <label><input type="checkbox" name="{{ name }}" value="{{ letter }}"{% if letter in used %} checked{% endif %}> Exhibit {{ letter }}</label>
+    {% endfor %}
+    {% for letter in used|unique if letter not in letters %}
+      <label><input type="checkbox" name="{{ name }}" value="{{ letter }}" checked> Exhibit {{ letter }} (does not exist)</label>
+    {% endfor %}
+  {% endmacro %}
+  {# A delete takes a second press: the first only opens it. #}
+  {% macro confirm(label, action) %}
+    <details>
+      <summary>{{ label }}…</summary>
+      <button name="action" value="{{ action }}">Yes, {{ label[0]|lower }}{{ label[1:] }}</button>
+    </details>
+  {% endmacro %}
+
+  <h1>{{ inquiry.title }}</h1>
+  <p><a href="/inquiries/{{ inquiry.id }}">Back to reading view</a></p>
+  <p class="warning">Do not try to identify a redacted person. They may be a victim. Being named in a document is not evidence of wrongdoing.</p>
+  {% include "_status.html" %}
+  <p class="muted">Every button saves the whole page.</p>
+
+  <form method="post" action="/inquiries/{{ inquiry.id }}">
+    {% include "_token.html" %}
+    <input type="hidden" name="version" value="{{ version }}">
+    <label>Main question <input name="title" value="{{ inquiry.title }}" required maxlength="500"></label>
+    <label>Note (a caveat shown with the inquiry) <textarea name="note">{{ inquiry.note }}</textarea></label>
+    <label>Conclusion <textarea name="conclusion">{{ inquiry.conclusion }}</textarea></label>
+    <label>When it happened: from (YYYY, YYYY-MM or YYYY-MM-DD)
+      <input name="when_start" value="{{ inquiry.when.start if inquiry.when }}"></label>
+    <label>to (only for a range) <input name="when_end" value="{{ inquiry.when.end if inquiry.when }}"></label>
+    <label>Where <input name="where" value="{{ inquiry.where }}" maxlength="500"></label>
+    {# The first button in the form is what the Enter key presses, so it only saves. #}
+    <button name="action" value="save">Save</button>
+
+    <h2 id="exhibits">Exhibits</h2>
+    {% for exhibit in inquiry.exhibits %}
+      <h3>Exhibit {{ exhibit.letter }}</h3>
+      <label>Points to <select name="target-{{ exhibit.letter }}">{{ target_options(exhibit.target) }}</select></label>
+      <label>Exact part (page, region, sentence) <textarea name="part-{{ exhibit.letter }}">{{ exhibit.part }}</textarea></label>
+      {{ confirm("Delete exhibit " ~ exhibit.letter, "delete-exhibit:" ~ exhibit.letter) }}
+    {% endfor %}
+    <h3>Add an exhibit</h3>
+    <label>Points to <select name="new_target"><option value="">Choose…</option>{{ target_options("") }}</select></label>
+    <label>Exact part (page, region, sentence) <textarea name="new_part"></textarea></label>
+    <button name="action" value="save:exhibits">Add exhibit</button>
+
+    <h2 id="lines">Questions and answers</h2>
+    {% for line in inquiry.lines %}
+      <div id="{{ line.id }}"{% if line.is_gap %} class="gap"{% endif %}>
+        <h3>Line {{ loop.index }}</h3>
+        <label>Question <textarea name="question-{{ line.id }}" required>{{ line.question }}</textarea></label>
+        <label>Answer (blank = open gap) <textarea name="answer-{{ line.id }}">{{ line.answer }}</textarea></label>
+        {{ letter_boxes("exhibits-" ~ line.id, line.exhibits) }}
+        <button name="action" value="move-up:{{ line.id }}">Move up</button>
+        <button name="action" value="move-down:{{ line.id }}">Move down</button>
+        {{ confirm("Delete line " ~ loop.index, "delete-line:" ~ line.id) }}
+      </div>
+    {% endfor %}
+    <h3>Add a line</h3>
+    <label>Question <textarea name="new_question"></textarea></label>
+    <label>Answer (blank = open gap) <textarea name="new_answer"></textarea></label>
+    {{ letter_boxes("new_exhibits", []) }}
+    <button name="action" value="save:lines">Add line</button>
+  </form>
+{% endblock %}
