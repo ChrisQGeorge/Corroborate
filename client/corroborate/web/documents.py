@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from starlette.datastructures import FormData, UploadFile
 
-from corroborate import checks, store
+from corroborate import checks, doj, store
 from corroborate.model import MAX_ZIP_BYTES, Document, by_title, new_id
 from corroborate.web.common import chosen_file, get_or_404, load, render
 
@@ -57,7 +57,16 @@ def _hash_and_date(
         values["sha256_date"] = today
 
 
-def _fields(form: FormData, old_hash: str = "", old_date: str = "") -> dict[str, str]:
+def _fill_link(values: dict[str, str]) -> None:
+    """Offer the DOJ address, in an empty box only."""
+    # What is there is never changed: the user may have typed the very address we would
+    # have filled in, and nothing tells the two apart.
+    if not values["url"]:
+        values["url"] = doj.link(values["source_id"])
+
+
+def _fields(form: FormData, old: Document | None = None) -> dict[str, str]:
+    old_hash, old_date = (old.sha256, old.sha256_date) if old else ("", "")
     values = {name: str(form.get(name, "")).strip() for name in FIELDS}
     values["sha256"] = values["sha256"].lower()
     upload = chosen_file(form)
@@ -69,6 +78,7 @@ def _fields(form: FormData, old_hash: str = "", old_date: str = "") -> dict[str,
             "This file differs from the one that was cited, so nothing was saved. "
             "To record this file instead, also tick “Replace the recorded hash”.",
         )
+    _fill_link(values)
     return values
 
 
@@ -86,6 +96,8 @@ def _page(request: Request, document_id: str, result: str = ""):
         version=store.version_of(document),
         citing=citing,
         result=result,
+        doj_note=doj.note(document.source_id),
+        doj_link=doj.link(document.source_id),
     )
 
 
@@ -112,7 +124,7 @@ async def update(request: Request, document_id: str):
     old = get_or_404(load(request).documents, document_id)
     form = await request.form()
     # Built new, not assigned field by field: the hash and its date are checked together.
-    fields = _fields(form, old.sha256, old.sha256_date)
+    fields = _fields(form, old)
     document = Document(id=old.id, revision=old.revision, **fields)
     store.save_record(request.app.state.root, document, form.get("version", ""))
     return RedirectResponse(f"/documents/{document.id}", 303)
