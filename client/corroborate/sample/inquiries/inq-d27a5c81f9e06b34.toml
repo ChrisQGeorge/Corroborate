@@ -1,0 +1,62 @@
+id = "inq-d27a5c81f9e06b34"
+revision = 1
+updated = ""
+title = "Where is the house in the photos?"
+note = "Retold from RAINBOLT's video \"finding the epstein files\" (https://www.youtube.com/watch?v=iaQ0cFrpn-Y), working from its auto-generated transcript and description. Not checked against the sources."
+conclusion = "Reported to be a house in Sao Paulo, Brazil."
+withdrawn = false
+where = "Sao Paulo, Brazil"
+comments = []
+
+[[exhibits]]
+letter = "A"
+target = "inq-4b90e2d7a1c53f68"
+part = "Its conclusion."
+
+[[exhibits]]
+letter = "B"
+target = "doc-58da3c90e7f1b264"
+part = "The hotels and the house it mentions."
+
+[[exhibits]]
+letter = "C"
+target = "doc-19f6c2ab8d40e7c5"
+part = "The pool shape, roof lines and road angle."
+
+[[exhibits]]
+letter = "D"
+target = "doc-a60d94f3b25c18e7"
+part = "The property with the pool."
+
+[[lines]]
+id = "ln-c58e0701"
+question = "When were the photos probably taken, and where was that?"
+answer = "Probably on a trip to Sao Paulo, 21 to 23 December 2006."
+exhibits = [
+    "A",
+]
+
+[[lines]]
+id = "ln-c58e0702"
+question = "Does anything else from that month point to the same city?"
+answer = "An email dated 12 December 2006, subject \"Brazil\", is reported to recommend two Sao Paulo hotels and to mention a house. No property matching that house was found."
+exhibits = [
+    "B",
+]
+
+[[lines]]
+id = "ln-c58e0703"
+question = "Does a property in Sao Paulo match the photos?"
+answer = "A pool and building layout matching the photos are reported at one property in 2005. The pool is gone by 2008."
+exhibits = [
+    "C",
+    "D",
+]
+
+[[lines]]
+id = "ln-c58e0704"
+question = "Which imagery layer shows the matching property?"
+answer = ""
+exhibits = [
+    "D",
+]
