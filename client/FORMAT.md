@@ -21,7 +21,8 @@ Digits are lower case.
 
 ## Document: a pointer to a source
 
-The source file itself is never stored or fetched.
+The source file itself is never stored. The answer to whether the app may get DOJ file hashes is
+not part of a collection.
 
 | Field | Meaning |
 |---|---|

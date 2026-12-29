@@ -4,7 +4,8 @@ Corroborate is a small program for connecting documents and recording **why** th
 It runs on your own computer and you use it in your web browser.
 
 - A **document** is a pointer to an original source: title, web address, source number, publisher,
-  date, notes. The source file itself is never stored or downloaded.
+  date, notes. The source file itself is never stored. The one thing the app can download is a
+  cited DOJ file, to take its hash, and only if you allow it (see [DOJ files](#doj-files)).
 - An **inquiry** is one main question, with **exhibits** (A, B, C ...: a document or another inquiry,
   and the exact part of it), a numbered list of smaller **questions and answers**, and a
   **conclusion**.
@@ -135,6 +136,21 @@ is never changed, so after correcting a number, empty the box and save. This use
 app, not the network. A file is named by its first page, so the number of a later page
 has no file of its own and its address will not work.
 
+**Getting the hash.** When a cited DOJ document has no hash, the app can get the file from
+`www.justice.gov`, keep its SHA-256 and discard the file. It asks you once, before the first time:
+
+- DOJ sees your IP address and which file you asked for.
+- The request answers DOJ's age check as "yes, 18 or over" for you.
+
+If you say yes, it happens when you save such a document or a new exhibit that cites one, or press
+**Get the SHA-256 from justice.gov** on its page. It never happens when the app starts, loads files
+or imports a zip. One request is made at a time, at least 10 seconds apart (also across two running
+copies and after a restart), over https, without
+following redirects or using a proxy. Reload the page to see the result. A recorded hash is never
+replaced. Change your answer under **DOJ setting**; it is kept in `.corroborate-settings.toml` in
+your home folder, not in the collection. Two small files beside it, ending `.lock` and
+`.last-request`, keep requests apart.
+
 **What has been confirmed.** On 2026-12-29 one file in each set below except 11 was found on justice.gov.
 That shows the file's number is in that set. It does **not** show where any set begins or ends: the
 ranges are unconfirmed, so an address near the edge of a set may be wrong.
@@ -177,9 +193,10 @@ private to a public repository.
 - It does not check that anything is **true**. It checks form: exhibits that are used but missing,
   unused, or pointing at something not in the collection; no conclusion, here or in a cited inquiry;
   comments on a deleted line; open gaps; circles.
-- It does not store, fetch or download source documents.
-- It does not send anything over the network. It listens only on your own computer. Other programs on
-  the same computer can still read and change your collection.
+- It does not store source documents.
+- It sends nothing over the network except the request to `www.justice.gov` described under
+  [DOJ files](#doj-files), and only after you allow it. It listens only on your own computer. Other
+  programs on the same computer can still read and change your collection.
 
 ## Development
 

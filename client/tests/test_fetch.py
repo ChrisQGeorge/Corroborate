@@ -9,8 +9,11 @@ import threading
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
-from corroborate import doj, fetch
+from corroborate import doj, fetch, store, transfer
+from corroborate.model import Document, Exhibit, Inquiry, new_id
+from corroborate.web.app import create_app
 
 PORT = 8765
 OWN = f"http://127.0.0.1:{PORT}"
@@ -71,6 +74,111 @@ def plain():
     return http.client.HTTPConnection(doj.HOST, timeout=10)
 
 
+@pytest.fixture
+def app(tmp_path, lookups):
+    store.init_collection(tmp_path / "collection")
+    app = create_app(tmp_path / "collection", PORT, tmp_path / "settings.toml")
+    app.state.fetcher.connect, app.state.fetcher.gap = plain, 0
+    return app
+
+
+@pytest.fixture
+def client(app):
+    return TestClient(app, base_url=OWN, headers={"origin": OWN})
+
+
+def post(client, path, **data):
+    response = client.post(path, data={"token": client.app.state.token, **data})
+    client.app.state.fetcher.wait()
+    return response
+
+
+def add(root, cited=True, **fields):
+    document = Document(id=new_id("doc"), title="d", **{"source_id": NUMBER, **fields})
+    store.save_record(root, document)
+    if cited:
+        exhibit = Exhibit(letter="A", target=document.id)
+        store.save_record(root, Inquiry(id=new_id("inq"), title="q", exhibits=[exhibit]))
+    return document.id
+
+
+def read(root, document_id):
+    return store.load_collection(root).documents[document_id]
+
+
+def fetched(client, document_id):
+    """Say yes, press the button, and return the status shown."""
+    client.app.state.fetcher.set_consent(True)
+    post(client, f"/documents/{document_id}/fetch")
+    return client.app.state.fetcher.status.get(document_id, "")
+
+
+def test_nothing_is_contacted_before_a_yes(client, app, lookups, server, tmp_path):
+    root = app.state.root
+    document_id = add(root)
+    for path in ("/", "/documents", f"/documents/{document_id}", "/export.zip", "/doj"):
+        assert client.get(path).status_code == 200
+    page = post(client, f"/documents/{document_id}/fetch")
+    assert "yes, 18 or over" in page.text and "your IP address" in page.text
+    assert lookups == [] and server.requests == []
+
+    post(client, "/doj", answer="no")
+    page = post(client, f"/documents/{document_id}/fetch")
+    assert "is off" in page.text and "yes, 18 or over" not in page.text
+    assert lookups == [] and app.state.fetcher.consent() is False
+    post(client, "/doj", answer="yes")  # what was asked for while it was off stays dropped
+    assert lookups == []
+
+
+def test_start_load_and_import_never_fetch_even_after_a_yes(client, app, lookups, tmp_path):
+    other = tmp_path / "other"
+    store.init_collection(other)
+    add(other)
+    app.state.fetcher.set_consent(True)
+    client.post("/import", data={"token": app.state.token},
+                files={"file": ("a.zip", transfer.export_zip(other))})
+    post(client, "/import/apply", import_id=app.state.pending_import[0])
+    [document_id] = store.load_collection(app.state.root).documents
+    for path in ("/", f"/documents/{document_id}", "/export.zip"):
+        client.get(path)
+    app.state.fetcher.wait()
+    assert lookups == []
+
+
+def test_yes_to_the_question_gets_what_was_waiting(client, app, lookups, server):
+    root = app.state.root
+    post(client, "/documents", title="t", source_id=NUMBER, url="https://evil.example/x.pdf")
+    [document_id] = store.load_collection(root).documents
+    assert lookups == []  # not cited yet
+    post(client, "/inquiries", title="q")
+    [inquiry] = store.load_collection(root).inquiries.values()
+    page = post(client, f"/inquiries/{inquiry.id}", new_target=document_id,
+                version=store.version_of(inquiry))
+    assert "yes, 18 or over" in page.text and lookups == []
+
+    post(client, "/doj", answer="yes")
+    assert read(root, document_id).sha256 == HASH
+    assert read(root, document_id).sha256_date and read(root, document_id).url.startswith("https://evil")
+    assert lookups == [("www.justice.gov", 80)]
+    [(path, headers, _)] = server.requests
+    assert path == PATH and headers["Cookie"] == "justiceGovAgeVerified=true"
+    assert headers["User-Agent"] == "corroborate/0.1"
+    assert not list(root.rglob("*.pdf"))
+
+
+def test_saving_again_does_not_ask_doj_again(client, app, server):
+    server.answer = pdf(status=404)
+    app.state.fetcher.set_consent(True)
+    document_id = add(app.state.root, cited=False)
+    post(client, "/inquiries", title="q")
+    [inquiry] = store.load_collection(app.state.root).inquiries.values()
+    path = f"/inquiries/{inquiry.id}"
+    post(client, path, new_target=document_id, version=store.version_of(inquiry))
+    [inquiry] = store.load_collection(app.state.root).inquiries.values()
+    post(client, path, note="more", version=store.version_of(inquiry))
+    assert len(server.requests) == 1
+
+
 def test_a_proxy_is_ignored_and_tls_is_verified(lookups, monkeypatch):
     for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY"):
         monkeypatch.setenv(name, "http://proxy.example:3128")
@@ -80,3 +188,24 @@ def test_a_proxy_is_ignored_and_tls_is_verified(lookups, monkeypatch):
     assert lookups == [("www.justice.gov", 443)]
     context = fetch.connect()._context
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+def test_the_answer_stays_out_of_the_collection(client, app, tmp_path):
+    settings = tmp_path / "settings.toml"
+    for text in ("", "doj_fetch = \"yes\"\n", "doj_fetch = 1\n", "not toml ["):
+        settings.write_text(text)
+        assert app.state.fetcher.consent() is None
+    post(client, "/doj", answer="yes")
+    assert app.state.fetcher.consent() is True
+    assert b"doj_fetch" not in transfer.export_zip(app.state.root)
+    assert not (app.state.root / "settings.toml").exists()
+    assert fetch.Fetcher(app.state.root, None).consent() is None
+
+
+def test_another_page_cannot_give_the_answer(client, app):
+    token = app.state.token
+    assert client.post("/doj", data={"answer": "yes"}).status_code == 403
+    other = {"origin": "http://evil.example"}
+    data = {"answer": "yes", "token": token}
+    assert client.post("/doj", data=data, headers=other).status_code == 403
+    assert app.state.fetcher.consent() is None
