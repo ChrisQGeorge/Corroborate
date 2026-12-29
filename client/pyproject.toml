@@ -2,7 +2,7 @@
 name = "corroborate"
 version = "0.1.0"
 description = "Connect documents and record why."
-license = "AGPL-3.0-or-later"
+license = "0BSD"
 requires-python = ">=3.11"
 # Exact pins: uvx from a git address ignores uv.lock.
 dependencies = [
