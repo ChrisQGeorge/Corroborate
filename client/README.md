@@ -187,9 +187,48 @@ A number outside these ranges gets no address.
 A zip holds your notes as written. Read what you send. Do not commit a collection you mean to keep
 private to a public repository.
 
+## A read-only website
+
+One command turns a collection into a folder of plain web pages that any web server can host:
+inquiries, documents, the timeline, the same labels as the app, and a zip of the collection to
+download.
+
+```
+corroborate site --collection FOLDER --out SITE
+```
+
+Run it the same way as the app (for example `uv run --locked corroborate site ...`).
+
+The site holds **only published inquiries** and the documents they cite. There is no way to approve an
+inquiry yet, so without `--preview` the site is empty. `--preview` shows everything instead, reviewed or not, with a warning on every page: it may
+accuse someone or name a victim, so **do not publish a preview**.
+
+Without `--preview`, `site` reads a trust list from `~/.corroborate/trust.toml`, or from `--trust FILE`:
+who may approve, and the site's title and licence. It must be outside the collection.
+
+```
+format = 1
+title = "Name of this site"
+licence = "CC0-1.0"
+```
+
+`SITE` must be a new or empty folder, or one an earlier run made. A later run replaces the files it
+wrote and leaves any other file alone. The files are replaced one at a time, so a visitor during a
+run can see a mix of old and new. **If a run fails, the old site may still be there**: take it down
+yourself if you were removing something.
+
+The pages have no scripts, forms or cookies and load nothing from other sites, and each one carries a
+Content-Security-Policy. Two protections can only come from your web server, so set these headers:
+
+```
+Content-Security-Policy: frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+```
+
 ## What it does not do
 
-- No accounts, approvals, signatures or server. Nothing is shared unless you send a file.
+- No accounts, approvals, signatures, and no server that receives anything. Nothing is shared unless you
+  send a file or put a website made from it online.
 - It does not check that anything is **true**. It checks form: exhibits that are used but missing,
   unused, or pointing at something not in the collection; no conclusion, here or in a cited inquiry;
   comments on a deleted line; open gaps; circles.
