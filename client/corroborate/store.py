@@ -93,7 +93,8 @@ def explain(fault: dict, names: dict[str, str] | None = None) -> str:
     message = fault["msg"].removeprefix("Value error, ")
     if fault["type"] in ("string_too_short", "too_short"):
         message = "cannot be empty"
-    return f"{field}: {message}" if field else message
+    # A field name comes from the file. A line break in it could forge a line in the terminal.
+    return (f"{field}: {message}" if field else message).replace("\n", "\\n")
 
 
 def _reason(error: Exception) -> str:

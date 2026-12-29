@@ -135,3 +135,10 @@ def test_only_new_or_empty_folders_are_used(root, tmp_path):
     for start in [store.init_collection, store.copy_sample]:
         with pytest.raises(store.StoreError):
             start(tmp_path / "full")
+
+
+def test_a_field_name_cannot_add_lines_to_a_message(root):
+    path = root / "documents" / "doc-0123456789abcdef.toml"
+    path.write_text('id = "doc-0123456789abcdef"\ntitle = "t"\n"a\\nfake\\nb" = 1\n')
+    [error] = store.load_collection(root).errors
+    assert "fake" in error.message and "\n" not in error.message
