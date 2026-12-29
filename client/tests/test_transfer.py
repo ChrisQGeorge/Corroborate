@@ -210,3 +210,24 @@ def test_damaged_bytes_never_escape_as_another_error(root):
             transfer.read_zip(good[:at] + bytes([good[at] ^ 0xFF]) + good[at + 1 :])
         except transfer.ImportRefused:
             pass
+
+
+@pytest.mark.parametrize("edit", ["retarget", "move comment", "reorder"])
+def test_every_change_is_shown(edit):
+    docs = [Document(id=DOC, title="Photo"), Document(id=SPARE, title="Photo")]
+    exhibits = [Exhibit(letter="A", target=DOC), Exhibit(letter="B", target=SPARE)]
+    lines = [Line(id="ln-11111111", question="a?"), Line(id="ln-22222222", question="b?")]
+    comment = model.Comment(id="cm-11111111", line=lines[0].id, text="x")
+    mine = Inquiry(id=ONE, title="q", exhibits=exhibits, lines=lines, comments=[comment])
+    theirs = mine.model_copy(deep=True)
+    if edit == "retarget":
+        theirs.exhibits[0].target = SPARE
+    elif edit == "move comment":
+        theirs.comments[0].line = lines[1].id
+    else:
+        theirs.exhibits.reverse()
+    records = {d.id: d for d in docs}
+    local = model.Collection(documents=records, inquiries={ONE: mine})
+    incoming = model.Collection(documents=records, inquiries={ONE: theirs})
+    [change] = transfer.plan_import(local, incoming).changed
+    assert change.fields
