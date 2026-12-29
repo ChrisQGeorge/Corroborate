@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Record the SHA-256 of DOJ disclosure PDFs without keeping the files."""
 import argparse, csv, email.utils, hashlib, http.client, os, re, sqlite3, sys, time, zlib
 import urllib.error, urllib.request
@@ -35,7 +34,6 @@ class Stop(Exception):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def http_error_302(self, *args):
         return None  # the redirect becomes an HTTPError; Location is never parsed
-
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
@@ -43,46 +41,60 @@ def data_set(number):
     return next((s for s, (a, b) in RANGES.items() if a <= number <= b), None)
 
 
+def read_objects(pdf):
+    """The last definition of each object, and the number of the document's root object."""
+    objects, outside, room, pos = {}, [], PAGE_CAP, 0
+    streams = [m.span() for m in re.finditer(rb"(?<!end)stream\r?\n", pdf)]
+    for start, data in [*streams, (len(pdf), None)]:
+        if start < pos:
+            continue  # inside the previous stream
+        parts = re.split(rb"\b(\d{1,8})\s+\d{1,5}\s+obj\b", pdf[pos:start])
+        outside.append(pdf[pos:start])
+        for number, body in zip(parts[1::2], parts[2::2]):
+            objects[int(number)] = body.partition(b"endobj")[0]
+        if data is None:
+            break
+        end = pdf.index(b"endstream", data)  # ValueError if unterminated
+        pos = end + len(b"endstream")
+        if not re.search(rb"/Type\s*/ObjStm\b", parts[-1]):
+            continue  # other stream contents are never searched
+        inflater = zlib.decompressobj()
+        packed = inflater.decompress(pdf[data:end], room)
+        room -= len(packed)
+        if room <= 0 or not inflater.eof:
+            raise ValueError("object stream too large or cut short")
+        first = int(re.search(rb"/First\s+(\d{1,8})", parts[-1])[1])
+        table = [int(x) for x in packed[:first].split()]
+        for number, a, b in zip(table[::2], table[1::2], [*table[3::2], len(packed) - first]):
+            objects[number] = packed[first + a:first + b]
+    return objects, int(re.findall(rb"/Root\s+(\d{1,8})\s+\d+\s+R", b"\n".join(outside))[-1])
+
+
 def count_pages(pdf):
     """Page count of a PDF held in memory, or None unless it is certain."""
     if not pdf.startswith(b"%PDF-") or b"/Encrypt" in pdf:
         return None
-    if pdf.count(b"%%EOF") != (2 if b"/Linearized" in pdf[:1024] else 1):
-        return None  # updated in place: old page objects may still be present
-    text, room, pos = [], PAGE_CAP, 0
-    # Stream contents are not searched, except compressed object streams, which are inflated.
-    for m in re.finditer(rb"(?<!end)stream\r?\n", pdf):
-        if m.start() < pos:
-            continue
-        head, end = pdf[pos:m.start()], pdf.find(b"endstream", m.end())
-        if end < 0:
-            return None
-        text.append(head)
-        pos = end + len(b"endstream")
-        if not re.search(rb"/Type\s*/ObjStm\b", head[head.rfind(b" obj") + 1:]):
-            continue
-        inflater = zlib.decompressobj()
-        try:
-            text.append(inflater.decompress(pdf[m.end():end], room))
-        except zlib.error:
-            return None
-        room -= len(text[-1])
-        if room <= 0 or not inflater.eof:
-            return None
-    text = b"\n".join([*text, pdf[pos:]])
-    pages = len(re.findall(rb"/Type\s*/Page(?![A-Za-z])", text))
-    # The page tree's total must agree. Bounded repeats keep hostile files fast.
-    totals = re.findall(rb"/Type\s*/Pages\b[^>]{0,2000}?/Count\s+(\d{1,7})(?!\d)", text)
-    totals += re.findall(rb"/Count\s+(\d{1,7})(?!\d)[^>]{0,2000}?/Type\s*/Pages\b", text)
-    return pages if pages and totals and max(map(int, totals)) == pages else None
+    try:
+        objects, root = read_objects(pdf)
+        top = int(re.search(rb"/Pages\s+(\d{1,8})\s+\d+\s+R", objects[root])[1])
+        todo, pages, count = [top], 0, objects[top]
+        while todo:  # walk the live page tree; replaced and orphaned objects are not reached
+            node = objects.pop(todo.pop())  # popped, so a loop or a repeated page fails
+            if re.search(rb"/Type\s*/Page(?![A-Za-z])", node):
+                pages += 1
+                continue
+            kids = re.search(rb"/Kids\s*\[([^\[\]]*)\]", node)[1]
+            todo += map(int, re.findall(rb"(\d{1,8})\s+\d+\s+R", kids))
+        return pages if pages == int(re.search(rb"/Count\s+(\d{1,7})(?!\d)", count)[1]) else None
+    except (zlib.error, ValueError, LookupError, TypeError):
+        return None
 
 
 def retry_after(value, now):
-    """Seconds asked for by a Retry-After header: a number or an HTTP date."""
     try:
         if re.fullmatch(r"[0-9]+", value):
             return int(value[:10])
-        return max(0, email.utils.parsedate_to_datetime(value).timestamp() - now)
+        return max(0, email.utils.parsedate_to_datetime(value).timestamp() - now)  # HTTP date
     except (TypeError, ValueError, OverflowError):
         return 0
 
@@ -94,18 +106,16 @@ class Indexer:
             raise Stop("the database has a second hard link, so its lock cannot protect it")
         self.base, self.clock, self.sleep, self.mono = base, clock, sleep, mono
         self.ready = None  # monotonic time before which this process sends nothing
-        # One process per database. The OS drops this lock if the process dies.
         self.lock = sqlite3.connect(path + ".lock", timeout=0, isolation_level=None)
         try:
-            self.lock.execute("BEGIN EXCLUSIVE")
+            self.lock.execute("BEGIN EXCLUSIVE")  # one per database; freed if we die
         except sqlite3.OperationalError:
             self.lock.close()
             raise Stop("another indexer is using this database") from None
         self.db = sqlite3.connect(path, timeout=60)
         self.db.execute("PRAGMA journal_mode=WAL")  # an export does not block the writer
         self.db.executescript(SCHEMA)
-        no_proxy = urllib.request.ProxyHandler({})  # ignore proxy environment variables
-        self.opener = urllib.request.build_opener(no_proxy, NoRedirect)
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
         self.requests, self.limit = 0, None
 
     def close(self):
@@ -117,7 +127,7 @@ class Indexer:
         row = (number, rank, RANGES[s][1] - RANGES[s][0] if s else 0, "pending")
         self.db.execute("INSERT OR IGNORE INTO queue VALUES (?,?,?,?)", row)
 
-    def run(self, priority=(), limit=None, recheck=False, skip=()):
+    def run(self, priority=(), limit=None, recheck=False):
         self.requests, self.limit = 0, limit
         with self.db:
             self.db.execute("UPDATE queue SET state='pending' WHERE state='failed'")
@@ -127,9 +137,6 @@ class Indexer:
                 self.queue(number, rank)
                 self.db.execute("UPDATE queue SET rank=?, state=CASE WHEN ? THEN 'pending' "
                                 "ELSE state END WHERE number=?", (rank, recheck, number))
-            for number in skip:
-                self.queue(number)
-                self.db.execute("UPDATE queue SET state='skipped' WHERE number=?", (number,))
         errors = 0
         while True:
             row = self.db.execute("SELECT number FROM queue WHERE state='pending' "
@@ -157,8 +164,7 @@ class Indexer:
         while (wait := self.ready - self.mono()) > 0:
             self.sleep(wait)
 
-    def stamp(self, pause=0):
-        """Start the next gap now, or a longer one after a refusal. Both outlive the process."""
+    def stamp(self, pause=0):  # a refusal pause outlives the process, like the last request time
         self.ready = self.mono() + max(DELAY, pause)
         with self.db:
             self.db.execute("REPLACE INTO last_request VALUES (1, ?)", (self.clock(),))
@@ -172,7 +178,8 @@ class Indexer:
             return result | {"status": "unresolved", "note": "number is in no data set"}
         path = f"/epstein/files/DataSet%20{s}/EFTA{number:08d}.pdf"
         result["link"] = BASE + path
-        headers = {"User-Agent": USER_AGENT, "Cookie": COOKIE}
+        request = urllib.request.Request(self.base + path,
+                                         headers={"User-Agent": USER_AGENT, "Cookie": COOKIE})
         for backoff in (*BACKOFF, None):
             if self.requests == self.limit:
                 return None
@@ -180,7 +187,6 @@ class Indexer:
             self.requests += 1
             self.stamp()  # before sending, so an interrupted request still counts
             try:
-                request = urllib.request.Request(self.base + path, headers=headers)
                 with self.opener.open(request, timeout=60) as response:
                     return result | self.read(number, response)
             except urllib.error.HTTPError as e:
@@ -199,7 +205,6 @@ class Indexer:
                 self.stamp(max(backoff, after))
                 if self.requests == self.limit:
                     raise Stop(f"{number}: HTTP {e.code}, request limit used up") from None
-                continue
             except (OSError, ValueError, http.client.HTTPException) as e:
                 return result | {"status": "failed", "note": type(e).__name__}
             finally:
@@ -208,7 +213,6 @@ class Indexer:
 
     def read(self, number, response):
         digest, size, kept = hashlib.sha256(), 0, bytearray()
-        length = response.headers.get("Content-Length")
         kind = response.headers.get("Content-Type", "").lower()
         chunk = response.read(65536)
         if "html" in kind or chunk and not chunk.startswith(b"%PDF-"):
@@ -221,7 +225,7 @@ class Indexer:
             chunk = response.read(65536)
         if response.status != 200 or response.headers["Content-Encoding"] not in (None, "identity"):
             return {"status": "failed", "note": "unexpected status or encoding"}
-        if not size or not response.chunked and str(size) != length:
+        if not size or not response.chunked and str(size) != response.headers["Content-Length"]:
             return {"status": "failed", "note": "empty, truncated or length unknown"}
         pages = count_pages(bytes(kept)) if size <= PAGE_CAP else None
         return {"status": "hashed", "sha256": digest.hexdigest(), "size": size,
@@ -230,19 +234,17 @@ class Indexer:
                 "note": None if pages else "next file not resolved: page count unknown"}
 
     def save(self, result):
-        """Add the result and advance the queue in one transaction. Rows are never updated."""
         result["checked"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
-        with self.db:
+        with self.db:  # one transaction; rows are only ever added
             self.db.execute(f"INSERT INTO results VALUES ({','.join('?' * len(COLUMNS))})",
                             [result[c] for c in COLUMNS])
-            state = "failed" if result["status"] == "failed" else "done"
-            self.db.execute("UPDATE queue SET state=? WHERE number=?", (state, result["number"]))
+            self.db.execute("UPDATE queue SET state=? WHERE number=?",
+                            ("failed" if result["status"] == "failed" else "done", result["number"]))
             if result["next_number"]:
                 self.queue(result["next_number"])
 
 
 def export(path, out):
-    """Write every result as CSV, reading the database read-only."""
     uri = "file:" + urllib.request.pathname2url(os.path.realpath(path)) + "?mode=ro"
     db = sqlite3.connect(uri, uri=True)
     writer = csv.writer(out)
@@ -267,7 +269,6 @@ def main(argv=None):
     run.add_argument("--priority", type=file_number, nargs="+", default=[], metavar="NUMBER")
     run.add_argument("--priority-file", help="text file, one file number per line")
     run.add_argument("--recheck", action="store_true", help="fetch the priority files again")
-    run.add_argument("--skip", type=file_number, nargs="+", default=[], help="never fetch these")
     commands.add_parser("export", help="print the results as CSV").add_argument("database")
     args = parser.parse_args(argv)
     if args.command == "export":
@@ -275,17 +276,16 @@ def main(argv=None):
         return export(args.database, sys.stdout)
     if args.limit is not None and args.limit < 0:
         parser.error("--limit cannot be negative")
-    priority = args.priority
     if args.priority_file:
         try:
             with open(args.priority_file, encoding="utf-8-sig") as f:
-                priority += [file_number(x) for x in f if x.strip() and x.strip()[0] != "#"]
+                args.priority += [file_number(x) for x in f if x.strip() and x.strip()[0] != "#"]
         except (OSError, UnicodeError, argparse.ArgumentTypeError) as e:
             parser.error(f"--priority-file (UTF-8, one number per line): {e}")
     try:
         indexer = Indexer(args.database)
         try:
-            indexer.run(priority, args.limit, args.recheck, args.skip)
+            indexer.run(args.priority, args.limit, args.recheck)
         finally:
             print(f"requests made: {indexer.requests}", file=sys.stderr)
             indexer.close()

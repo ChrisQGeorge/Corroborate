@@ -7,11 +7,34 @@ from pathlib import Path
 import indexer as ix
 
 
+def obj(number, body):
+    return b"%d 0 obj\n%s\nendobj\n" % (number, body)
+
+
+def tree(pages):
+    """Objects 2 and up: a page tree node and its pages."""
+    kids = b" ".join(b"%d 0 R" % (3 + i) for i in range(pages))
+    node = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, pages)
+    return [node] + [b"<< /Type /Page /Parent 2 0 R >>"] * pages
+
+
+TRAILER = b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+
+
 def pdf(pages, packed=False):
-    tree = b"<< /Type /Pages /Count %d >>" % pages + b"<< /Type /Page >>" * pages
+    body = obj(1, b"<< /Type /Catalog /Pages 2 0 R >>")
     if packed:
-        tree = b"<< /Type /ObjStm >>\nstream\n" + zlib.compress(tree) + b"\nendstream"
-    return b"%PDF-1.7\n" + tree + b"\n%%EOF"
+        table, data = [], b""
+        for number, text in enumerate(tree(pages), 2):
+            table.append(b"%d %d" % (number, len(data)))
+            data += text + b"\n"
+        table = b" ".join(table) + b"\n"
+        stream = zlib.compress(table + data)
+        head = b"<< /Type /ObjStm /First %d >>\nstream\n" % len(table)
+        body += obj(99, head + stream + b"\nendstream")
+    else:
+        body += b"".join(obj(n, t) for n, t in enumerate(tree(pages), 2))
+    return b"%PDF-1.7\n" + body + TRAILER
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -156,9 +179,9 @@ class IndexerTest(unittest.TestCase):
         self.open().close()
 
     def test_uncertain_page_counts(self):
-        self.assertEqual(ix.count_pages(pdf(4)), 4)
-        for bad in (b"not a pdf", pdf(2) + b"<< /Type /Page >>", pdf(2) + b"\n%%EOF",
-                    pdf(2) + b"/Encrypt", b"%PDF-1.7 << /Type /Page >>"):
+        self.assertEqual((ix.count_pages(pdf(4)), ix.count_pages(pdf(4, packed=True))), (4, 4))
+        for bad in (b"not a pdf", pdf(2) + b"/Encrypt", pdf(2)[:-len(TRAILER)],
+                    pdf(2) + obj(4, b"<< >>"), pdf(2) + obj(2, tree(3)[0])):
             self.assertIsNone(ix.count_pages(bad), bad)
 
     def test_body_that_is_not_a_pdf_stops_without_a_record(self):
@@ -199,8 +222,11 @@ class IndexerTest(unittest.TestCase):
         self.serve(101, b"%PDF-x", Content_Length="abc")
         with self.assertRaisesRegex(ix.Stop, "100: redirected"):
             self.run_indexer(100, limit=1)
-        self.run_indexer(101, limit=1, skip=(100,))
-        self.assertEqual(self.numbers(), [100, 101])
+        indexer = self.open()
+        with indexer.db:  # the documented way past a file that stops every run
+            indexer.db.execute("UPDATE queue SET state='skipped' WHERE number=100")
+        indexer.close()
+        self.run_indexer(101, limit=1)
         self.assertEqual([r[:2] for r in self.rows()], [(101, "failed")])
 
     def test_wall_clock_step_does_not_shorten_the_gap(self):
@@ -214,16 +240,21 @@ class IndexerTest(unittest.TestCase):
         indexer.close()
         self.assertEqual(now[0], ix.DELAY)
 
-    def test_old_pages_and_hostile_files_give_no_count(self):
-        linear = b"%PDF-1.7\n<< /Linearized 1 >>\n%%EOF\n" + pdf(1)[9:] + b"\n"
-        self.assertEqual(ix.count_pages(linear), 1)
-        self.assertIsNone(ix.count_pages(linear + b"<< /Type /Pages /Count 1 >>\n%%EOF"))
-        content = b"\n9 0 obj\nstream\n<< /Type /Page >>\nendstream"
+    def test_the_last_definition_of_an_object_wins(self):
+        stamped = pdf(1) + obj(3, tree(1)[1]) + TRAILER + obj(3, tree(1)[1]) + TRAILER
+        self.assertEqual(ix.count_pages(stamped), 1)
+        self.assertEqual(ix.count_pages(pdf(3) + obj(2, tree(1)[0]) + TRAILER), 1)
+        self.assertEqual(ix.count_pages(pdf(3, packed=True) + obj(2, tree(2)[0]) + TRAILER), 2)
+        linear = pdf(3).replace(b"%PDF-1.7\n", b"%PDF-1.7\n" + obj(9, b"<< /Linearized 1 >>") + TRAILER)
+        self.assertEqual(ix.count_pages(linear + obj(2, tree(1)[0]) + TRAILER), 1)
+        content = obj(8, b"<< >>\nstream\n" + obj(2, tree(5)[0]) + b"\nendstream")
         self.assertEqual(ix.count_pages(pdf(2) + content), 2)
-        self.assertIsNone(ix.count_pages(b"%PDF-1.7 /Type /Pages /Count " + b"9" * 5000 + b" /Type /Page"))
+
+    def test_hostile_files_give_no_count_quickly(self):
+        self.assertIsNone(ix.count_pages(pdf(1).replace(b"/Count 1", b"/Count " + b"9" * 5000)))
         start = time.monotonic()
-        for unit in (b"/Type /ObjStm ", b"/Type /Pages ", b"/Count 1 ", b"stream\n"):
-            ix.count_pages(b"%PDF-1.7\n" + unit * (131072 // len(unit)) + b"%%EOF")
+        for unit in (b"/Type /ObjStm ", b"/Kids [", b"1 0 ", b" ", b"stream\n", b"/Root 1 "):
+            ix.count_pages(b"%PDF-1.7\n1 " + unit * (131072 // len(unit)) + TRAILER)
         self.assertLess(time.monotonic() - start, 15)
 
     def test_bad_priority_file_is_one_line_and_hard_link_is_refused(self):

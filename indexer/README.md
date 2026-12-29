@@ -19,10 +19,11 @@ on 401 or 403, and when 429 or 5xx answers persist. After giving up on a refusal
 sends nothing for six hours, or longer if the server asks. Do not work around a stop.
 Stopping it at any point is safe; run the same command again. `--limit` counts every
 request. A file that stops every run (a permanent redirect, for example) can be left
-out with `--skip NUMBER`.
+out by hand: set its `state` to `skipped` in the `queue` table.
 
 Priority files go first, then the data sets from smallest to largest. A file is named
-by its first page, so after a PDF with P pages at number N it queues N+P. This rule,
+by its first page, so after a PDF with P pages at number N it queues N+P. P is read
+from the page tree as the file's last update left it, in memory. This rule,
 and the data set ranges in `indexer.py`, are unverified. Where the page count is not
 certain the chain ends there and the row says `not resolved`. Nothing is guessed.
 
