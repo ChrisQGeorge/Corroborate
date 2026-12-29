@@ -79,3 +79,24 @@ screen (U+202A to U+202E, U+2066 to U+2069). Keys nested 32 or more deep are ref
 When an imported record differs from the local one, ignoring `revision` and `updated`, the higher
 `revision` is shown as newer, and equal numbers as "both changed". This is only a hint. The
 differences are always shown, and nothing is replaced unless chosen.
+
+## Signatures
+
+`signatures/<inquiry id>/<SHA-256 of the file>.sig`: one signed statement per file, ASCII, LF.
+
+```
+corroborate-statement 1
+kind submit                      (or approve, send-back)
+inquiry inq-<16 hex>
+submission -                     (approve and send-back: SHA-256 of the submit statement's
+                                  lines before "signature")
+record documents/doc-<16 hex>.toml <SHA-256 of the file>
+record inquiries/inq-<16 hex>.toml <SHA-256 of the file>
+key <Ed25519 public key, 64 hex>
+signature <128 hex>
+```
+
+The signature covers every line before `signature`. `record` lines are sorted and list the inquiry and
+everything it cites at any depth. In a `submit` or `approve` the hash is of the file's bytes. In a
+`send-back` it is of the file as it would be saved with `revision = 0` and `updated = ""`, so that
+saving again does not get past it. The values in brackets above are explanation, not part of the file.

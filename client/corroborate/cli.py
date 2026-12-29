@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in public_cli.COMMANDS:
         return public_cli.main(argv)
     description = "Connect documents and record why."
-    others = "To write a website: corroborate site (add --help)."
+    others = "Signing and websites: corroborate site | keygen | sign | check (add --help)."
     parser = argparse.ArgumentParser(prog="corroborate", description=description, epilog=others)
     help_text = "collection folder (default: in your home folder)"
     parser.add_argument("--collection", type=Path, help=help_text)
