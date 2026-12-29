@@ -596,13 +596,15 @@ def test_the_whole_app_opens_no_connection(root, monkeypatch):
 def test_no_network_client_is_imported():
     banned = {"httpx", "requests", "urllib", "http", "aiohttp", "smtplib", "ftplib", "subprocess"}
     for path in PACKAGE.rglob("*.py"):
+        # fetch.py is the one place that may make a request; test_fetch.py holds it to that.
+        allowed = {"http"} if path == PACKAGE / "fetch.py" else set()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             names = []
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 names = [node.module]
-            assert not banned & {name.split(".")[0] for name in names}, path
+            assert not (banned - allowed) & {name.split(".")[0] for name in names}, path
 
 
 def test_pages_name_no_other_site():
