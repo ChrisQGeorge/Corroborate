@@ -4,17 +4,26 @@ Anything in the folder may have been written by someone else. A file that cannot
 trusted is listed as a problem and left alone; it never stops the others loading.
 """
 
+import contextlib
+import hashlib
 import os
 import re
+import sys
 import tempfile
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 import tomli_w
 from pydantic import ValidationError
 
-from . import model
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
+from . import checks, model
 from .model import Collection, CollectionInfo, Document, Inquiry, LoadError, Record
 
 # Folder names, which are also the names of the Collection fields that hold their records.
@@ -38,6 +47,14 @@ _DEEP_KEY = re.compile(rf"(?:^|[\[{{,])[ \t]*(?:{_PART}){{32}}", re.MULTILINE)
 
 class StoreError(Exception):
     """str() is safe to show to the user."""
+
+
+class StaleError(StoreError):
+    """The file changed on disk since the record was opened."""
+
+
+class CycleError(StoreError):
+    """Saving would make inquiries cite each other in a circle."""
 
 
 def parse_record(
@@ -142,6 +159,33 @@ def record_path(root: Path, record_id: str) -> Path:
     raise ValueError("not a record id")
 
 
+@contextlib.contextmanager
+def locked(root: Path):
+    """Only one writer at a time, also across two running copies of the app."""
+    path = root / ".lock"
+    if path.is_symlink():
+        raise StoreError(".lock is a link; refusing to open it.")
+    try:
+        file = path.open("a+b")
+    except OSError as error:
+        raise StoreError(f"Could not lock the collection: {error.strerror}") from None
+    with file:  # closing the file releases the lock
+        if sys.platform == "win32":
+            file.seek(0)
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)  # gives up after 10 seconds
+            except OSError:
+                raise StoreError("Another copy of Corroborate is writing. Try again.") from None
+            try:
+                yield
+            finally:
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            yield
+
+
 def _write(path: Path, data: bytes) -> None:
     """Replace the file in one step, so a crash leaves the old one or the new one."""
     if path.parent.is_symlink():
@@ -161,8 +205,86 @@ def _write(path: Path, data: bytes) -> None:
         raise StoreError(f"Could not write {path.name}: {error.strerror}") from None
 
 
+def write_record(root: Path, record: Record) -> None:
+    """Write a record exactly as given."""
+    path = record_path(root, record.id)
+    data = dump_record(record)
+    if len(data) > model.MAX_FILE_BYTES:
+        raise StoreError("This record is too large to save.")
+    # Never write a file that could not be loaded. Appending to a model's list skips its
+    # checks, so this is also where list limits and duplicate ids are caught.
+    try:
+        parse_record(path.parent.name, data)
+    except ValueError as error:
+        raise StoreError(f"Not saved: {_reason(error)}") from None
+    _write(path, data)
+
+
 def write_info(root: Path, info: CollectionInfo) -> None:
     _write(root / "collection.toml", dump_record(info))
+
+
+def version_of(record: Record) -> str:
+    """Changes whenever the content does. A form carries it, to notice that the file moved on."""
+    return hashlib.sha256(dump_record(record)).hexdigest()
+
+
+def _on_disk(path: Path, version: str | None) -> Record | None:
+    """The record in the file now, or None. StaleError if it is not what the page showed."""
+    record = None
+    if path.exists() or path.is_symlink():
+        try:
+            record = parse_record(path.parent.name, _read(path))
+        except (OSError, ValueError):
+            raise StaleError("The file on disk is damaged; it was not overwritten.") from None
+    if version is not None and (record is None or version_of(record) != version):
+        raise StaleError(
+            "This changed on disk after the page was opened, so nothing was saved. "
+            "Go back and copy anything you typed, then reload the page."
+        )
+    return record
+
+
+def save_record(root: Path, record: Record, version: str | None = None) -> Record:
+    """Save an edit, if nothing else changed the file first. Returns the saved copy.
+
+    version is version_of() the record the edit started from. It also catches hand edits and
+    imports, which need not change the revision number.
+    """
+    with locked(root):
+        collection = load_collection(root)
+        path = record_path(root, record.id)
+        old = _on_disk(path, version)
+        if old is None and len(collection.records) >= MAX_RECORDS:
+            raise StoreError("The collection is full.")
+        revision = old.revision if old else 0
+        if record.revision != revision:
+            raise StaleError("This changed since you opened it. Reload the page and try again.")
+        if isinstance(record, Inquiry):
+            after = {**collection.inquiries, record.id: record}
+            if circle := checks.new_circle(collection.inquiries, after):
+                citing, cited = (after[i].title for i in circle)
+                raise CycleError(
+                    f"Not saved: “{citing}” cannot cite “{cited}”. "
+                    "They would cite each other in a circle."
+                )
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        saved = record.model_copy(update={"revision": revision + 1, "updated": now})
+        write_record(root, saved)
+    return saved
+
+
+def delete_record(root: Path, record_id: str, version: str) -> None:
+    """Remove a record that nothing cites."""
+    with locked(root):
+        if checks.cited_by(load_collection(root), record_id):
+            raise StoreError("Not deleted: an inquiry cites it. Remove that exhibit first.")
+        path = record_path(root, record_id)
+        _on_disk(path, version)
+        try:
+            path.unlink()
+        except OSError as error:
+            raise StoreError(f"Could not delete {path.name}: {error.strerror}") from None
 
 
 def _is_empty_or_missing(root: Path) -> bool:
