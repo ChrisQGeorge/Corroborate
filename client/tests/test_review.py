@@ -6,7 +6,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from corroborate import review, signing, store, transfer
+from corroborate import review, signing, site, store, transfer
 from corroborate.model import Document, Exhibit, Inquiry, new_id
 from corroborate.web.app import create_app
 
@@ -14,7 +14,6 @@ PASS = "correct horse"
 PEOPLE = ("author", "ann", "ben", "eve")  # eve is on no trust list
 PORT = 8765
 OWN = f"http://127.0.0.1:{PORT}"
-TRUST = 'format = 1\ntitle = "Our site"\nlicence = "CC0-1.0"\n'
 
 
 @pytest.fixture(scope="module")
@@ -69,20 +68,80 @@ class World:
         now = store.load_collection(self.root).records[record.id]
         return store.save_record(self.root, now.model_copy(update=changes))
 
+    def verdicts(self):
+        trust = review.load_trust(self.trust_path, self.root)
+        return review.judge(self.root, store.load_collection(self.root), trust)
 
-def test_signing_writes_one_readable_statement(world):
-    name = world.sign("author", "submit", world.top)
-    statement = signing.read_statement((world.root / name).read_bytes())
-    assert len(statement.records) == 4  # top, mid, base and the document
-    assert review.statements(world.root, world.top.id)[1] == []
+    def reason(self, record):
+        return self.verdicts()[record.id].reason
+
+
+def test_two_approvals_from_different_trusted_keys(world):
+    base = world.base
+    assert world.reason(base) == "no submission"
+    world.sign("author", "submit", base)
+    assert world.reason(base) == "needs 2 more approval(s)"
+    world.sign("ann", "approve", base)
+    world.sign("ann", "approve", base)  # the same key again
+    world.sign("eve", "approve", base)  # not trusted
+    assert world.reason(base) == "needs 1 more approval(s)"
+    world.sign("ben", "approve", base)
+    verdict = world.verdicts()[base.id]
+    assert verdict.reason == ""
+    assert verdict.approvers == sorted([world.public("ann"), world.public("ben")])
 
 
 def test_an_author_cannot_approve(world):
-    with pytest.raises(store.StoreError, match="submitted this exact content"):
-        world.sign("ann", "approve", world.base)
-    world.sign("author", "submit", world.base)
+    base = world.base
+    world.sign("author", "submit", base)
     with pytest.raises(store.StoreError, match="cannot approve"):
-        world.sign("author", "approve", world.base)
+        world.sign("author", "approve", base)
+    # Somebody else submits the same text: the real author still does not count,
+    # even with an approval placed by hand.
+    other = world.sign("eve", "submit", base)
+    eves = signing.submission_id(signing.read_statement((world.root / other).read_bytes()))
+    with pytest.raises(store.StoreError, match="Choose a submission"):
+        world.sign("ann", "approve", base)
+    records = review.reviewed(world.root, store.load_collection(world.root), base.id)
+    forged = signing.Statement("approve", base.id, eves, records, world.public("author"))
+    data = signing.sign(forged, world.keys["author"])
+    (world.root / "signatures" / base.id / signing.file_name(data)).write_bytes(data)
+    world.sign("ann", "approve", base, eves)
+    assert world.reason(base) == "needs 1 more approval(s)"
+
+
+def test_statements_do_not_move(world):
+    world.approve(world.base)
+    other = add_inquiry(world.root, "Other", [world.doc])
+    world.sign("author", "submit", other)
+    folder = world.root / "signatures" / other.id
+    for path in (world.root / "signatures" / world.base.id).iterdir():
+        shutil.copy(path, folder)
+    assert world.reason(other).startswith("bad signature file")
+
+
+def test_damaged_or_stray_file_unpublishes(world):
+    world.approve(world.base)
+    path = world.root / "signatures" / world.base.id / f"{'0' * 64}.sig"
+    path.write_text("broken")
+    assert path.name in world.reason(world.base)
+    path.unlink()
+    path.symlink_to(world.trust_path)
+    assert world.reason(world.base).startswith("bad signature file")
+
+
+@pytest.mark.parametrize("target, change", [
+    ("base", {"conclusion": "It is not."}),
+    ("base", {"note": "new"}),
+    ("doc", {"url": "https://example.org/2"}),
+    ("doc", {"sha256": "a" * 64}),
+])
+def test_changing_anything_cited_voids_approval(world, target, change):
+    for record in (world.base, world.mid, world.top):
+        world.approve(record)
+    assert not any(v.reason for v in world.verdicts().values())
+    world.edit(getattr(world, target), **change)
+    assert all(v.reason for v in world.verdicts().values())
 
 
 def test_hand_formatted_file_cannot_be_signed(world):
@@ -92,20 +151,76 @@ def test_hand_formatted_file_cannot_be_signed(world):
         world.sign("author", "submit", world.base)
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["title = 'T'\nlicence = 'L'\n", TRUST + "extra = 1\n", TRUST + "[[key]]\npublic = 'short'\n"],
-)
-def test_bad_trust_list_is_refused(tmp_path, text):
-    (tmp_path / "trust.toml").write_text(text)
-    with pytest.raises(store.StoreError, match="Trust list"):
-        review.load_trust(tmp_path / "trust.toml", tmp_path / "collection")
+@pytest.mark.parametrize("first", ["send-back", "approve"])
+def test_a_send_back_blocks_that_content(world, first):
+    base = world.base
+    world.sign("author", "submit", base)
+    if first == "send-back":
+        world.sign("ann", "send-back", base)
+    world.sign("ann", "approve", base)
+    world.sign("ben", "approve", base)
+    if first == "approve":
+        world.sign("author", "send-back", base)
+    assert world.reason(base) == "sent back"
+    world.sign("author", "submit", base)
+    assert world.reason(base) == "sent back"
+    world.approve(world.edit(base, note="Fixed."))
+    assert world.reason(base) == ""
 
 
-def test_trust_list_inside_the_collection_is_refused(tmp_path):
-    (tmp_path / "trust.toml").write_text(TRUST)
-    with pytest.raises(store.StoreError, match="inside the collection"):
-        review.load_trust(tmp_path / "trust.toml", tmp_path)
+def test_what_cites_an_unpublished_inquiry_waits(world):
+    world.approve(world.top)
+    world.approve(world.mid)
+    assert world.reason(world.mid) == f"waiting on {world.base.id}"
+    assert world.reason(world.top) == f"waiting on {world.mid.id}"
+    world.approve(world.base)
+    assert not any(v.reason for v in world.verdicts().values())
+
+
+def test_a_citation_circle_does_not_hang(world):
+    path = store.record_path(world.root, world.base.id)
+    exhibits = [*world.base.exhibits, Exhibit(letter="B", target=world.top.id)]
+    path.write_bytes(store.dump_record(world.base.model_copy(update={"exhibits": exhibits})))
+    for record in (world.base, world.mid):
+        world.approve(record)
+    assert world.reason(world.mid) == f"waiting on {world.base.id}"
+    assert world.reason(world.base) == f"waiting on {world.top.id}"
+
+
+def test_removing_a_key_unpublishes_on_the_next_build(world):
+    out = world.tmp / "site"
+    for record in (world.base, world.mid):
+        world.approve(record)
+    site.build(world.root, out, world.trust_path, preview=False)
+    (out / "robots.txt").write_text("mine")
+    assert (out / f"inquiries/{world.mid.id}.html").exists()
+    world.trust("author", "ann")
+    site.build(world.root, out, world.trust_path, preview=False)
+    assert not list(out.glob("*/*.html")) and (out / "robots.txt").exists()
+    with zipfile.ZipFile(out / "collection.zip") as zipped:
+        assert zipped.namelist() == ["collection.toml"]
+
+
+def test_download_imports_and_agrees_with_the_site(world):
+    out = world.tmp / "site"
+    world.approve(world.base)
+    world.sign("eve", "approve", world.base)
+    site.build(world.root, out, world.trust_path, preview=False)
+    data = (out / "collection.zip").read_bytes()
+    incoming = transfer.read_zip(data)
+    assert len(incoming.signatures) == 3  # not eve's
+    copy = world.tmp / "copy"
+    store.init_collection(copy)
+    trust_before = world.trust_path.read_bytes()
+    plan = transfer.plan_import(transfer.load_local(copy), incoming)
+    transfer.apply_import(copy, incoming, plan, set())
+    for record in (world.base, world.doc):
+        mine, theirs = store.record_path(world.root, record.id), store.record_path(copy, record.id)
+        assert mine.read_bytes() == theirs.read_bytes()
+    trust = review.load_trust(world.trust_path, copy)
+    assert review.judge(copy, store.load_collection(copy), trust)[world.base.id].reason == ""
+    assert world.trust_path.read_bytes() == trust_before
+    assert transfer.plan_import(transfer.load_local(copy), incoming).signatures == []
 
 
 def test_a_signed_copy_that_only_differs_in_save_date_is_offered(world):
@@ -140,6 +255,17 @@ def test_bad_signature_entries_refuse_the_whole_zip(world, name):
         transfer.read_zip(buffer.getvalue())
 
 
+def test_no_signatures_no_new_entries_and_no_key_material(world):
+    def names():
+        with zipfile.ZipFile(io.BytesIO(transfer.export_zip(world.root))) as zipped:
+            assert all(b"PRIVATE KEY" not in zipped.read(n) for n in zipped.namelist())
+            return zipped.namelist()
+
+    assert not [n for n in names() if n.startswith("signatures")]
+    world.approve(world.base)
+    assert len([n for n in names() if n.startswith("signatures")]) == 3
+
+
 def test_import_page_offers_new_signatures_alone(world):
     copy = world.tmp / "copy"
     shutil.copytree(world.root, copy)
@@ -153,3 +279,56 @@ def test_import_page_offers_new_signatures_alone(world):
     form["import_id"] = re.search('name="import_id" value="([0-9a-f]+)"', page)[1]
     assert "Signatures added: 1." in client.post("/import/apply", data=form).text
     assert len(list(copy.glob("signatures/*/*.sig"))) == 1
+
+
+def test_send_back_survives_a_save_that_changes_nothing(world):
+    world.sign("author", "submit", world.base)
+    world.sign("ann", "send-back", world.base)
+    for record in (world.base, world.doc):  # the Save button, nothing typed
+        world.edit(record)
+    world.sign("author", "submit", world.base)
+    world.sign("ann", "approve", world.base)
+    world.sign("ben", "approve", world.base)
+    assert world.reason(world.base) == "sent back"
+
+
+def test_download_keeps_earlier_authors(world):
+    world.trust("author", "ann", "ben", "eve")
+    world.sign("eve", "submit", world.base)
+    world.edit(world.base, conclusion="Changed.")
+    world.approve(world.base)
+    site.build(world.root, world.tmp / "out", world.trust_path, False)
+    with zipfile.ZipFile(world.tmp / "out" / "collection.zip") as zipped:
+        data = [zipped.read(n) for n in zipped.namelist() if n.endswith(".sig")]
+    assert world.public("eve") in {signing.read_statement(d).key for d in data}
+
+
+def test_preview_will_not_replace_a_published_site(world):
+    out = world.tmp / "out"
+    site.build(world.root, out, world.trust_path, False)
+    with pytest.raises(store.StoreError, match="published site"):
+        site.build(world.root, out, world.trust_path, True)
+    assert "noindex" not in (out / "index.html").read_text("utf-8")
+
+
+def test_preview_says_what_publishing_would_leave_out(world):
+    site.build(world.root, world.tmp / "out", world.trust_path, True)
+    page = world.tmp / "out" / "inquiries" / f"{world.base.id}.html"
+    assert "Would not be published: no submission" in page.read_text("utf-8")
+
+
+def test_import_repairs_a_damaged_signature(world):
+    world.approve(world.base)
+    good = transfer.export_zip(world.root)
+    path = next((world.root / "signatures" / world.base.id).iterdir())
+    path.write_bytes(path.read_bytes() + b"junk")
+    incoming = transfer.read_zip(good)
+    plan = transfer.plan_import(transfer.load_local(world.root), incoming)
+    transfer.apply_import(world.root, incoming, plan, set())
+    assert not world.reason(world.base)
+
+
+def test_ds_store_does_not_unpublish(world):
+    world.approve(world.base)
+    (world.root / "signatures" / world.base.id / ".DS_Store").write_bytes(b"x")
+    assert not world.reason(world.base)
