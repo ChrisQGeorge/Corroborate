@@ -44,6 +44,7 @@ def test_own_requests_work(client):
     page = client.get("/")
     assert page.status_code == 200
     assert_protected(page)
+    assert_protected(client.get("/static/style.css"))
     assert post(client).status_code == 200
     assert client.app.state.changes == [1]
 

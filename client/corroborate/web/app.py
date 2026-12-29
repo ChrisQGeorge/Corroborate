@@ -1,11 +1,13 @@
 """Builds the web application: protections, static files, pages and error pages."""
 
+import mimetypes
 import secrets
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartParser
@@ -22,6 +24,10 @@ NO_TELEMETRY = dict.fromkeys(
 
 # Keep uploads in memory: past 1 MiB, Starlette would write them to a temporary file.
 MultiPartParser.spool_max_size = security.MAX_BODY_BYTES
+
+# Some Windows registries call .css plain text, and with nosniff the browser then ignores it.
+mimetypes.add_type("text/css", ".css")
+
 
 # What the form calls each field, for messages about what was typed.
 LABELS = {
@@ -74,6 +80,7 @@ def create_app(root: Path, port: int) -> FastAPI:
     app.state.token = secrets.token_urlsafe(32)  # new at every launch
     app.state.pending_import = None
     security.install(app)
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
     app.include_router(inquiries.router)
     _error_pages(app)
     return app
