@@ -1,0 +1,36 @@
+[project]
+name = "corroborate"
+version = "0.1.0"
+description = "Connect documents and record why."
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11"
+# Exact pins: uvx from a git address ignores uv.lock.
+dependencies = [
+    "fastapi==0.170.1",
+    "jinja2==3.1.6",
+    "pydantic==2.14.4",
+    "python-multipart==0.0.37",
+    "starlette==1.11.2",
+    "tomli-w==1.2.0",
+    "uvicorn==0.58.0",
+]
+
+[project.scripts]
+corroborate = "corroborate.cli:main"
+
+[dependency-groups]
+dev = [
+    "httpx==0.29.0",
+    "pytest==9.2.0",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+# Every file in the package goes into the wheel: templates, static and sample included.
+[tool.hatch.build.targets.wheel]
+packages = ["corroborate"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
