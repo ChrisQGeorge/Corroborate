@@ -5,7 +5,7 @@ import zipfile
 import pytest
 
 from corroborate import model, store, transfer
-from corroborate.model import Document, Exhibit, Inquiry
+from corroborate.model import Document, Exhibit, Inquiry, Line
 
 DOC, SPARE = "doc-0123456789abcdef", "doc-fedcba9876543210"
 ONE, TWO = "inq-1111111111111111", "inq-2222222222222222"
@@ -28,6 +28,25 @@ def root(tmp_path):
     return root
 
 
+@pytest.fixture
+def empty(tmp_path):
+    store.init_collection(tmp_path / "receiver", "Mine")
+    return tmp_path / "receiver"
+
+
+def files(root) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != ".lock"}
+
+
+def preview(root, data):
+    incoming = transfer.read_zip(data)
+    return incoming, transfer.plan_import(store.load_collection(root), incoming)
+
+
+def bring_in(root, data, replace=()) -> list[str]:
+    return transfer.apply_import(root, *preview(root, data), set(replace))
+
+
 def make_zip(*entries, info=INFO) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped:
@@ -46,6 +65,69 @@ def as_given(name: str) -> zipfile.ZipInfo:
 def refused(data, reason):
     with pytest.raises(transfer.ImportRefused, match=reason):
         transfer.read_zip(data)
+
+
+def test_round_trip_gives_identical_record_files(root, empty):
+    assert len(bring_in(empty, transfer.export_zip(root))) == 4
+    sent, got = files(root), files(empty)
+    assert got.pop("collection.toml") != sent.pop("collection.toml")  # ours is never replaced
+    assert got == sent
+
+
+def test_one_inquiry_takes_only_what_it_rests_on(root, empty):
+    assert set(bring_in(empty, transfer.export_zip(root, TWO))) == {DOC, ONE, TWO}
+    with pytest.raises(KeyError):
+        transfer.export_zip(root, "inq-9999999999999999")
+
+
+def test_changes_are_shown_and_only_chosen_ones_replaced(root, empty):
+    bring_in(empty, transfer.export_zip(root))
+    sender = store.load_collection(root)
+    line = Line(id="ln-00000001", question="Which day?", answer="The 21st.")
+    store.save_record(root, sender.inquiries[ONE].model_copy(update={"lines": [line]}))
+    store.save_record(root, sender.documents[DOC].model_copy(update={"title": "Better"}))
+    incoming, plan = preview(empty, transfer.export_zip(root))
+    assert not plan.new and set(plan.same) == {SPARE, TWO}
+    change = next(c for c in plan.changed if c.id == ONE)
+    assert (change.relation, change.local_revision, change.incoming_revision) == ("newer", 1, 2)
+    assert ("Line 1", "", "Which day?\nAnswer: The 21st.\nExhibits: none") in change.fields
+
+    before = files(empty)
+    assert transfer.apply_import(empty, incoming, plan, set()) == []
+    assert files(empty) == before
+    assert transfer.apply_import(empty, incoming, plan, {ONE, SPARE}) == [ONE]
+    assert store.load_collection(empty).inquiries[ONE].lines == [line]
+    assert store.load_collection(empty).documents[DOC].title == "Photo"
+
+    mine, theirs = store.load_collection(empty), store.load_collection(root)
+    assert transfer.plan_import(theirs, mine).changed[0].relation == "older"
+    mine.documents[DOC].revision = theirs.documents[DOC].revision
+    assert transfer.plan_import(theirs, mine).changed[0].relation == "both changed"
+
+
+def test_an_edit_after_the_preview_stops_the_import(root, empty):
+    incoming, plan = preview(empty, transfer.export_zip(root))
+    store.save_record(empty, Document(id=DOC, title="made meanwhile"))
+    before = files(empty)
+    with pytest.raises(transfer.ImportRefused, match="changed since"):
+        transfer.apply_import(empty, incoming, plan, {DOC})
+    assert files(empty) == before
+
+
+def test_a_damaged_local_file_or_a_cycle_writes_nothing(root, empty):
+    damaged = empty / "inquiries" / f"{TWO}.toml"
+    damaged.write_text("not toml [", encoding="utf-8")
+    before = files(empty)
+    with pytest.raises(transfer.ImportRefused, match="damaged"):
+        bring_in(empty, transfer.export_zip(root))
+    assert files(empty) == before
+
+    damaged.unlink()
+    store.save_record(empty, inquiry(ONE, TWO, "Mine"))  # the sender's TWO cites ONE
+    before = files(empty)
+    with pytest.raises(store.CycleError):
+        bring_in(empty, transfer.export_zip(root))
+    assert files(empty) == before
 
 
 @pytest.mark.parametrize(
