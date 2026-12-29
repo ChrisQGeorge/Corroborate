@@ -19,7 +19,14 @@ templates = Jinja2Templates(env=jinja2.Environment(loader=_loader, autoescape=Tr
 def render(request: Request, name: str, status: int = 200, **context) -> Response:
     """A template, plus the form token."""
     context["token"] = request.app.state.token
+    context["ask_doj"] = request.app.state.fetcher.asking
     return templates.TemplateResponse(request, name, context, status_code=status)
+
+
+def own_page(request: Request) -> str:
+    """The page that sent this request, if it was one of ours, else ""."""
+    came_from = request.headers.get("referer", "")
+    return came_from if came_from.startswith(f"http://127.0.0.1:{request.app.state.port}/") else ""
 
 
 def load(request: Request) -> Collection:

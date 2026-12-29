@@ -2,7 +2,7 @@
 {% block title %}Documents - Corroborate{% endblock %}
 {% block content %}
   <h1>Documents</h1>
-  <p class="muted">A document is a pointer to an original source. The file itself is not stored or fetched.</p>
+  <p class="muted">A document is a pointer to an original source. The file itself is not stored.</p>
   <ul>
     {% for item in documents %}
       <li><a href="/documents/{{ item.id }}">{{ item.title }}</a>

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}DOJ setting - Corroborate{% endblock %}
+{% block content %}
+  <h1>DOJ setting</h1>
+  <p>Getting file hashes from www.justice.gov is
+    <strong>{{ "on" if consent else ("off" if consent is not none else "off (you have not been asked)") }}</strong>.</p>
+  <p>When it is on, saving a cited DOJ document with no hash makes the app get that file from
+    www.justice.gov, keep only its SHA-256 and discard the file. DOJ sees your IP address and which
+    file you asked for, and the request answers DOJ's age check as “yes, 18 or over” for you.
+    Nothing else is ever sent anywhere.</p>
+  <form method="post" action="/doj">
+    {% include "_token.html" %}
+    <button name="answer" value="yes">Turn on</button>
+    <button name="answer" value="no">Turn off</button>
+  </form>
+{% endblock %}

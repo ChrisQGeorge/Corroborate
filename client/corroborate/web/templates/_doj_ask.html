@@ -1,0 +1,15 @@
+<section class="warning">
+  <h2>Get file hashes from the US Department of Justice?</h2>
+  <p>A cited DOJ document has no hash. Corroborate can get the file from www.justice.gov, keep only
+    its SHA-256 and discard the file.</p>
+  <ul>
+    <li>DOJ sees your IP address and which file you asked for.</li>
+    <li>The request answers DOJ's age check as “yes, 18 or over” for you.</li>
+  </ul>
+  <p>Your answer is remembered on this computer. You can change it under “DOJ setting”.</p>
+  <form method="post" action="/doj" class="inline">
+    {% include "_token.html" %}
+    <button name="answer" value="yes">Yes, get hashes from DOJ</button>
+    <button name="answer" value="no">No</button>
+  </form>
+</section>

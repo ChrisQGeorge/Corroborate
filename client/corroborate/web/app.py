@@ -12,9 +12,9 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartParser
 
-from corroborate import store
-from corroborate.web import documents, inquiries, security, views
-from corroborate.web.common import render
+from corroborate import fetch, store
+from corroborate.web import documents, inquiries, online, security, views
+from corroborate.web.common import own_page, render
 
 # FastAPI can export telemetry, and an environment variable can switch that on.
 # This app sends nothing anywhere, so all of it is off.
@@ -46,11 +46,7 @@ LABELS = {
 
 def _error_pages(app: FastAPI) -> None:
     def show(request: Request, status: int, message: str) -> Response:
-        # The page that sent the form, if it was one of ours.
-        own = f"http://127.0.0.1:{app.state.port}/"
-        came_from = request.headers.get("referer", "")
-        back = came_from if came_from.startswith(own) else ""
-        return render(request, "error.html", status, message=message, back=back)
+        return render(request, "error.html", status, message=message, back=own_page(request))
 
     @app.exception_handler(HTTPException)
     async def http_error(request, error):
@@ -66,7 +62,8 @@ def _error_pages(app: FastAPI) -> None:
         return show(request, 400, "; ".join(store.explain(e, LABELS) for e in error.errors()))
 
 
-def create_app(root: Path, port: int) -> FastAPI:
+def create_app(root: Path, port: int, settings: Path | None = None) -> FastAPI:
+    """settings holds the answer about DOJ; without it the app never contacts anyone."""
     app = FastAPI(
         # The built-in API pages load scripts from other sites.
         docs_url=None,
@@ -79,9 +76,10 @@ def create_app(root: Path, port: int) -> FastAPI:
     app.state.port = port
     app.state.token = secrets.token_urlsafe(32)  # new at every launch
     app.state.pending_import = None
+    app.state.fetcher = fetch.Fetcher(root, settings)
     security.install(app)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
-    for router in (documents.router, inquiries.router, views.router):
+    for router in (documents.router, inquiries.router, views.router, online.router):
         app.include_router(router)
     _error_pages(app)
     return app
