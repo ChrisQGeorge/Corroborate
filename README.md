@@ -8,6 +8,11 @@ statements from investigative files with independent public records that corrobo
 them, and keeps each connection as a permanent, citable, peer-reviewed object. It points into sources and does not
 host or redistribute them. The full product definition is in [`docs/design/00-SDD.md`](docs/design/00-SDD.md).
 
+## Local client
+
+To try linking documents on your own computer, without the server stack described below, see
+[`client/README.md`](client/README.md). It is a small separate app in [`client/`](client/).
+
 ## Status
 
 **Early development; not production ready.** The repository holds the foundation (phase M0): a hardened login stack

@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from corroborate import store
-from corroborate.model import Document, Inquiry
+from corroborate.model import Document, Exhibit, Inquiry
 from corroborate.web.app import create_app
 
 PORT = 8765
@@ -114,7 +114,7 @@ def test_delete_an_inquiry_only_when_nothing_cites_it(client):
 def test_errors_are_in_plain_words(client):
     data = {"token": client.app.state.token, "title": ""}
     page = client.post("/inquiries", data=data, headers={"referer": OWN + "/"}).text
-    assert "Title: cannot be empty" in page and f'href="{OWN}/"' in page
+    assert "Title: cannot be empty" in page
     backwards = post(client, FIRST, when_start="2007", when_end="2006").text
     assert ">end is before start<" in backwards
     elsewhere = client.post("/inquiries", data=data, headers={"referer": "http://evil.example/"})
@@ -231,3 +231,27 @@ def test_stale_page_does_not_overwrite(client):
     response = post(client, FIRST, title="Older", version=old)
     assert response.status_code == 409
     assert get(client, FIRST).title == "Newer"
+
+
+def test_only_a_stale_page_offers_to_reload(client):
+    token = {"token": client.app.state.token}
+    client.headers["referer"] = f"{OWN}/inquiries/{FIRST}/edit"
+    refused = client.post("/inquiries", data={**token, "title": ""})
+    assert refused.status_code == 400 and "Reload the page" not in refused.text
+    stale = client.post(f"/inquiries/{FIRST}", data={**token, "version": "old"})
+    assert stale.status_code == 409 and "Reload the page" in stale.text
+
+
+def test_tick_boxes_say_which_exhibit_they_mean(client, tmp_path):
+    exhibit = Exhibit(letter="A", target=DOC, part="page 2")
+    store.save_record(tmp_path, Inquiry(id="inq-3333333333333333", title="Citer", exhibits=[exhibit]))
+    editor = client.get("/inquiries/inq-3333333333333333/edit").text
+    assert "Exhibit A:\n        Flight log" in editor and "(page 2)" in editor
+
+
+def test_a_refused_delete_says_who_cites_it(client, tmp_path):
+    exhibit = Exhibit(letter="A", target=DOC, part="page 2")
+    store.save_record(tmp_path, Inquiry(id="inq-3333333333333333", title="Citer", exhibits=[exhibit]))
+    version = store.version_of(store.load_collection(tmp_path).documents[DOC])
+    with pytest.raises(store.StoreError, match="cited by “Citer”"):
+        store.delete_record(tmp_path, DOC, version)

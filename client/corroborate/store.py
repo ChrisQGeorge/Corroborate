@@ -93,7 +93,8 @@ def explain(fault: dict, names: dict[str, str] | None = None) -> str:
     message = fault["msg"].removeprefix("Value error, ")
     if fault["type"] in ("string_too_short", "too_short"):
         message = "cannot be empty"
-    return f"{field}: {message}" if field else message
+    # A field name comes from the file. A line break in it could forge a line in the terminal.
+    return (f"{field}: {message}" if field else message).replace("\n", "\\n")
 
 
 def _reason(error: Exception) -> str:
@@ -278,8 +279,10 @@ def save_record(root: Path, record: Record, version: str | None = None) -> Recor
 def delete_record(root: Path, record_id: str, version: str) -> None:
     """Remove a record that nothing cites."""
     with locked(root):
-        if checks.cited_by(load_collection(root), record_id):
-            raise StoreError("Not deleted: an inquiry cites it. Remove that exhibit first.")
+        collection = load_collection(root)
+        if citing := checks.cited_by(collection, record_id):
+            names = ", ".join(f"“{collection.inquiries[i].title}”" for i in citing)
+            raise StoreError(f"Not deleted: cited by {names}. Remove that exhibit first.")
         path = record_path(root, record_id)
         _on_disk(path, version)
         try:

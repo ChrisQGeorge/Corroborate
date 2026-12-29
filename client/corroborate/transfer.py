@@ -163,7 +163,11 @@ def _content(record: Record) -> dict:
 
 
 def describe(record: Record, titles: dict[str, str]) -> dict[str, tuple[str, str]]:
-    """A record as readable parts: key -> (name shown, text). Ids match the parts up."""
+    """A record as readable parts: key -> (name shown, text).
+
+    The key (a field name, exhibit letter, line id or comment id) is the same on both sides
+    for the same part.
+    """
     skip = {"id", "revision", "updated", "when", "exhibits", "lines", "comments"}
     values = record.model_dump(exclude=skip)
     parts = {
@@ -176,7 +180,7 @@ def describe(record: Record, titles: dict[str, str]) -> dict[str, tuple[str, str
     if record.when:
         parts["when"] = ("When", record.when.text)
     for exhibit in record.exhibits:
-        text = f"{titles.get(exhibit.target, exhibit.target)}\n{exhibit.part}".strip()
+        text = f"{titles.get(exhibit.target, exhibit.target)} ({exhibit.target})\n{exhibit.part}".strip()
         parts[exhibit.letter] = (f"Exhibit {exhibit.letter}", text)
     numbers = {}
     for number, line in enumerate(record.lines, 1):
@@ -186,7 +190,8 @@ def describe(record: Record, titles: dict[str, str]) -> dict[str, tuple[str, str
         parts[line.id] = (f"Line {number}", text)
     for comment in record.comments:
         about = numbers.get(comment.line, "the inquiry")
-        parts[comment.id] = (f"Comment on {about} {comment.by}".strip(), comment.text)
+        by = f" by {comment.by}" if comment.by else ""
+        parts[comment.id] = (f"Comment on {about}{by}", comment.text)
     return parts
 
 
@@ -204,11 +209,15 @@ def _change(local: Record, incoming: Record, titles: dict[str, str]) -> Change:
     for key in {**before, **after}:
         name, old = before.get(key, ("", ""))
         new_name, new = after.get(key, ("", ""))
-        if old != new:
+        # The name counts too: a comment moved to another line keeps its text.
+        if (name, old) != (new_name, new):
             fields.append((new_name or name, old, new))
     mine, theirs = _order(local, incoming)
     if mine != theirs:
         fields.append(("Order of the lines", "as you have it", "reordered"))
+    if not fields:
+        # What is left is exhibits or comments listed in another order. Never show nothing.
+        fields.append(("Order", "as you have it", "reordered"))
     relation = "both changed"
     if incoming.revision != local.revision:
         relation = "newer" if incoming.revision > local.revision else "older"
