@@ -12,6 +12,7 @@ from starlette.datastructures import FormData
 from corroborate import checks, store
 from corroborate.model import (
     Collection,
+    Comment,
     Exhibit,
     Inquiry,
     Line,
@@ -115,6 +116,10 @@ def _add_new(inquiry: Inquiry, form: FormData) -> None:
         line = Line(id=new_id("ln"), question=question, answer=answer, exhibits=used)
         inquiry.lines.append(line)
 
+    text = form.get("comment_text", "")
+    if text.strip():
+        about, by = form.get("comment_line", ""), form.get("comment_by", "")
+        inquiry.comments.append(Comment(id=new_id("cm"), line=about, by=by, text=text))
 
 
 def _find(items: list, name: str, value: str):
@@ -128,12 +133,18 @@ def _act(inquiry: Inquiry, action: str, key: str) -> str:
     """Do the pressed button's own job. Returns the part of the editor to show next."""
     if action == "save":
         return key
-    if action == "delete-exhibit":
+    if action in ("withdraw", "restore"):
+        inquiry.withdrawn = action == "withdraw"
+    elif action == "delete-exhibit":
         # Lines keep the letter, so the page shows where the exhibit was relied on.
         inquiry.exhibits.remove(_find(inquiry.exhibits, "letter", key))
         return "exhibits"
+    elif action == "delete-comment":
+        inquiry.comments.remove(_find(inquiry.comments, "id", key))
+        return "comments"
     elif action == "delete-line":
         inquiry.lines.remove(_find(inquiry.lines, "id", key))
+        inquiry.comments = [c for c in inquiry.comments if c.line != key]
         return "lines"
     elif action in ("move-up", "move-down"):
         here = inquiry.lines.index(_find(inquiry.lines, "id", key))
@@ -153,6 +164,9 @@ async def change(request: Request, inquiry_id: str):
     version = form.get("version", "")
     # A button's value is "action" or "action:which".
     action, _, key = form.get("action", "save").partition(":")
+    if action == "delete-inquiry":
+        store.delete_record(request.app.state.root, inquiry.id, version)
+        return RedirectResponse("/", 303)
     _apply_existing(inquiry, form)
     _add_new(inquiry, form)
     anchor = _act(inquiry, action, key)

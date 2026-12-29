@@ -79,6 +79,7 @@ def test_saving_the_editor_unchanged_changes_nothing(client):
     post(client, SECOND, new_target=FIRST)
     post(client, SECOND, new_target="doc-" + "7" * 16)  # not in the collection
     post(client, SECOND, new_question="Who?", new_exhibits=["B", "Z"])
+    post(client, SECOND, comment_text="Why?", comment_by="R")
     before = get(client, SECOND)
 
     forms = Forms(client.get(f"/inquiries/{SECOND}/edit").text).forms
@@ -100,6 +101,14 @@ def test_every_button_keeps_what_was_typed(client):
     assert inquiry.conclusion == "Typed, not yet saved"
     assert inquiry.lines[0].question == "Whom?"
     assert [e.letter for e in inquiry.exhibits] == ["B"]
+
+
+def test_delete_an_inquiry_only_when_nothing_cites_it(client):
+    post(client, SECOND, new_target=FIRST)
+    assert post(client, FIRST, "delete-inquiry").status_code == 400
+    assert post(client, SECOND, "delete-inquiry").status_code == 200
+    assert post(client, FIRST, "delete-inquiry").status_code == 200
+    assert store.load_collection(client.app.state.root).inquiries == {}
 
 
 def test_errors_are_in_plain_words(client):
@@ -171,7 +180,7 @@ def test_exhibits_and_lines(client):
     assert post(client, FIRST, "delete-line:ln-00000000").status_code == 404
 
 
-def test_hypothesis_reaches_the_citing_inquiry(client):
+def test_hypothesis_and_withdrawal_reach_the_citing_inquiry(client):
     post(client, FIRST, conclusion="Yes", new_question="Which layer?")
     post(client, SECOND, conclusion="So", new_target=FIRST)
     page = read(client, SECOND)
@@ -182,6 +191,12 @@ def test_hypothesis_reaches_the_citing_inquiry(client):
     line = get(client, FIRST).lines[0]
     post(client, FIRST, **{f"question-{line.id}": "Which layer?", f"answer-{line.id}": "The 2006 one"})
     assert "badge-complete" in read(client, SECOND)
+
+    post(client, FIRST, "withdraw")
+    assert "This inquiry is withdrawn." in read(client, FIRST)
+    assert "Rests on a withdrawn inquiry" in read(client, SECOND)
+    post(client, FIRST, "restore")
+    assert not get(client, FIRST).withdrawn
 
 
 def test_cycles_are_refused_and_nothing_changes(client):
@@ -195,6 +210,19 @@ def test_cycles_are_refused_and_nothing_changes(client):
     # Neither choice is offered in the first place.
     editor = client.get(f"/inquiries/{FIRST}/edit").text
     assert f'<option value="{SECOND}"' not in editor
+
+
+def test_comments(client):
+    post(client, FIRST, new_question="Who?")
+    line = get(client, FIRST).lines[0]
+    post(client, FIRST, comment_line=line.id, comment_by="Reviewer", comment_text="Check page 2")
+    post(client, FIRST, comment_text="General <script>")
+    page = read(client, FIRST)
+    assert "Reviewer: Check page 2" in page and "General &lt;script&gt;" in page
+    general = get(client, FIRST).comments[1]
+    post(client, FIRST, f"delete-comment:{general.id}")
+    post(client, FIRST, f"delete-line:{line.id}")  # takes its comment with it
+    assert get(client, FIRST).comments == []
 
 
 def test_stale_page_does_not_overwrite(client):
