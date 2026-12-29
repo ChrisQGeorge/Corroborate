@@ -455,8 +455,9 @@ def test_hostile_toml_is_an_ordinary_error(data):
 @pytest.mark.parametrize(
     "data",
     [b'a = "' + b'\\"' * 400_000, b'a = """' + b'\\"""' * 200_000, b"a = " + b"'''" * 100_000,
-     b'x = """a""""\n' + b"a." * 50_000 + b"a = 1", b'x = {y = """a"""", ' + b"a." * 50_000 + b"a = 1}"],
-    ids=str.split("quotes multiline literal after-string inline"),
+     b'x = """a""""\n' + b"a." * 50_000 + b"a = 1", b'x = {y = """a"""", ' + b"a." * 50_000 + b"a = 1}",
+     b'a="""' + b'\n\\"""' * 40_000 + b"\\"],  # once quadratic: minutes, not milliseconds
+    ids=str.split("quotes multiline literal after-string inline lone-backslash"),
 )
 def test_string_blanking_stays_quick_and_hides_no_key(data):
     started = time.monotonic()

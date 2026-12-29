@@ -33,10 +33,11 @@ MAX_RECORDS = model.MAX_FILES - 1  # collection.toml is the other file, as count
 
 # tomllib takes quadratic time on a very long dotted key (a.a.a.a...), so one the format
 # could never use is refused first. Strings and comments are blanked before looking, so that
-# ordinary text is never taken for a key. An unclosed string runs on to where it stops being
-# one, which keeps the blanking itself linear.
+# ordinary text is never taken for a key. No alternative may fail once it has started, or it
+# would be retried further on and the blanking itself would take quadratic time. So an unclosed
+# string runs on to where it stops being one, including past a lone backslash at the end.
 _STRINGS = re.compile(
-    r'''("{3}(?:\\.|[^\\])*?(?:"{3,5}|\Z)|'{3}.*?(?:'{3,5}|\Z)'''
+    r'''("{3}(?:\\.|[^\\])*?(?:"{3,5}|\\?\Z)|'{3}.*?(?:'{3,5}|\Z)'''
     r'''|"(?:\\[^\n]|[^"\\\n])*"?|'[^'\n]*'?)|#[^\n]*''',
     re.DOTALL,
 )
