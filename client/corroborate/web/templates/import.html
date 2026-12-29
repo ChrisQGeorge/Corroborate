@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Import - Corroborate{% endblock %}
+{% macro kind(id) %}{{ "Inquiry" if id.startswith("inq-") else "Document" }}{% endmacro %}
+{% block content %}
+  <h1>Import</h1>
+  {% if message %}<p class="warning">{{ message }}</p>{% endif %}
+  {% if written is defined and written is not none %}
+    <p class="note">Import finished. Records written: {{ written }}.</p>
+  {% endif %}
+
+  {% if plan %}
+    <p>Nothing has been written yet. The title, licence and note of this collection stay as they are.</p>
+    <form method="post" action="/import/apply">
+      {% include "_token.html" %}
+      <input type="hidden" name="import_id" value="{{ import_id }}">
+
+      <h2>New ({{ plan.new|length }})</h2>
+      <p class="muted">All of these are added.</p>
+      <ul>
+        {% for id in plan.new %}<li>{{ kind(id) }}: {{ records[id].title }}</li>{% endfor %}
+      </ul>
+
+      <h2>Changed ({{ plan.changed|length }})</h2>
+      <p class="muted">Your copy stays unless you tick it. Newer and older are only a hint,
+        so read the changes: lines with - are yours, lines with + are from the zip.</p>
+      {% for change in plan.changed %}
+        <h3>{{ kind(change.id) }}: {{ change.title }}</h3>
+        <p>The zip's copy: {{ change.relation }}
+          (revision {{ change.incoming_revision }}, yours {{ change.local_revision }}).</p>
+        <pre class="diff">{{ change.diff|join("\n") }}</pre>
+        <label><input type="checkbox" name="replace" value="{{ change.id }}"> Replace my copy</label>
+      {% endfor %}
+
+      <p>Already the same: {{ plan.same|length }}.</p>
+      {% if plan.new or plan.changed %}
+        <button>Import</button>
+      {% else %}
+        <p>There is nothing to import.</p>
+      {% endif %}
+    </form>
+    <h2>Choose another zip</h2>
+  {% endif %}
+
+  <form method="post" action="/import" enctype="multipart/form-data">
+    {% include "_token.html" %}
+    <label>A zip exported from Corroborate <input type="file" name="file" accept=".zip" required></label>
+    <button>Show what would change</button>
+  </form>
+  <p><a href="/export.zip">Download this whole collection as a zip</a></p>
+{% endblock %}
