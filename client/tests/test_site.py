@@ -102,12 +102,15 @@ def test_preview_is_safe_html_with_working_relative_links(root, out):
     assert f'<a href="{basis.id}.html">' in page
 
 
-def test_nothing_is_built_without_preview_until_publishing_exists(root, out, trust, capsys):
+def test_default_build_shows_nothing_unreviewed(root, out, trust):
+    document = add_document(root, "Secret paper", notes="Secret notes")
+    inquiry = add_inquiry(root, "Secret question", [document])
     args = ["site", "--collection", str(root), "--out", str(out), "--trust", str(trust)]
-    assert cli.main(args) == 1
-    assert "--preview" in capsys.readouterr().err
-    assert not out.exists()
-    assert cli.main([*args, "--preview"]) == 0
+    assert cli.main(args) == 0
+    text = everything(out)
+    for leak in ("Secret", "Unreviewed", inquiry.id, document.id, HOSTILE):
+        assert leak not in text
+    assert "Nothing is published yet." in text
     assert (out / "index.html").stat().st_mode & 0o777 == 0o644
 
 

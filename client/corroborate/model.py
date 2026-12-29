@@ -227,6 +227,8 @@ class Collection(Strict):
     documents: dict[str, Document] = Field(default_factory=dict)
     inquiries: dict[str, Inquiry] = Field(default_factory=dict)
     errors: list[LoadError] = Field(default_factory=list)
+    # Signed statements, by path. Filled only for zips and imports: see transfer.load_local.
+    signatures: dict[str, bytes] = Field(default_factory=dict)
 
     @property
     def records(self) -> dict[str, Record]:
@@ -304,6 +306,7 @@ class ImportPlan(Strict):
     new: list[str] = Field(default_factory=list)  # ids
     same: list[str] = Field(default_factory=list)
     changed: list[Change] = Field(default_factory=list)
+    signatures: list[str] = Field(default_factory=list)  # paths of the statements to add
     take_info: bool = False  # the local collection is empty, so it takes the zip's title and notes
 
 
