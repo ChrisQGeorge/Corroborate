@@ -95,25 +95,37 @@ by hand; [FORMAT.md](FORMAT.md) describes them.
    press **Add exhibit**.
 4. Under **Add a line**, write a question, its answer, and tick the exhibits it uses. Leave the
    answer empty if you do not know it yet: that is an open gap.
-5. Write a **Conclusion**, and if known when and where it happened, then press **Save inquiry**.
-   **Each button saves only its own box**, so save one box before typing in another.
+5. Write a **Conclusion**, and if known when and where it happened, then press **Save**.
+   The editor is one page, and **every button on it saves the whole page**. A link leaves the page
+   without saving.
 
 Then:
 
 - **Cite one inquiry from another:** when adding an exhibit, choose an inquiry. It stands for that
   inquiry's conclusion. Inquiries cannot cite each other in a circle.
-- **Read the label** beside an inquiry: *complete*, *hypothesis* (it has a gap), *rests on
-  hypothesis* (something it cites has one), *withdrawn*, *basis withdrawn* (something it cites was
-  withdrawn) or *basis missing* (something it cites is not in the collection). *Complete* means
-  no gaps and nothing wrong underneath. It does not mean true.
+- **Read the label** beside an inquiry. *Complete* means it has a conclusion, no gaps and nothing
+  wrong underneath. It does not mean true. The other labels, the most serious first:
+  *withdrawn*; *basis withdrawn* (something it cites was withdrawn); *basis missing* (something it
+  cites is not in the collection); *circular* (files edited by hand cite each other in a circle);
+  *hypothesis* (it has a gap); *rests on hypothesis* (something it cites has one); *unfinished* (it,
+  or something it cites, has no conclusion or uses an exhibit that does not exist).
 - **Withdraw** an inquiry at the bottom of its editor. Nothing is deleted, and it can be restored.
+- **Delete** a mistake or a test: a document from its page, an inquiry at the bottom of its editor.
+  This removes the file for good. A record that an inquiry cites cannot be deleted. Every delete
+  button has to be opened first, then confirmed.
 - **Timeline** lists every inquiry that has a date.
 - **Check a file:** on a document, choose your copy of the source, or type its SHA-256, and save.
   The app keeps only the hash. Later, **Check file** says whether a copy matches. A difference means
-  only that this is not the same file that was cited.
+  only that this is not the same file that was cited. A file over 20 MB is not accepted: take its
+  SHA-256 with another tool and type it in. A recorded hash is only replaced by a different file if
+  **Replace the recorded hash** is ticked.
 
 The editor also shows this rule: do not try to identify a redacted person, who may be a victim.
 Being named in a document is not evidence of wrongdoing.
+
+**If a save is refused,** the page says why and nothing is written. Use the browser's Back button to
+return to what you typed. If it says the page is out of date (the app was restarted, or the record
+changed in another tab or on disk), copy what you typed, then reload.
 
 ## Sharing and importing
 
@@ -123,20 +135,22 @@ Being named in a document is not evidence of wrongdoing.
 - **To import a zip:** choose **Import**, pick the file and press **Show what would change**. New
   records are added. For records you already have that differ, you see the differences, and your copy
   stays unless you tick **Replace my copy**. Then press **Import**. "Newer" and "older" are only a
-  hint.
+  hint. An empty collection also takes the zip's title, licence and note; otherwise yours stay.
 - **To review someone's inquiry:** import it, add comments or unanswered questions, and send back its
   `export.zip`. The author may answer, keep or delete each gap.
 
-A zip holds your notes as written. Read what you send.
+A zip holds your notes as written. Read what you send. Do not commit a collection you mean to keep
+private to a public repository.
 
 ## What it does not do
 
 - No accounts, approvals, signatures or server. Nothing is shared unless you send a file.
-- It does not check that anything is **true**. It checks form: missing exhibits, unused exhibits, no
-  conclusion, open gaps, circles.
+- It does not check that anything is **true**. It checks form: exhibits that are used but missing,
+  unused, or pointing at something not in the collection; no conclusion, here or in a cited inquiry;
+  comments on a deleted line; open gaps; circles.
 - It does not store, fetch or download source documents.
 - It does not send anything over the network. It listens only on your own computer. Other programs on
-  the same computer can still read your collection.
+  the same computer can still read and change your collection.
 
 ## Development
 

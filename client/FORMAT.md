@@ -59,16 +59,18 @@ each other in a circle.
 
 One file: 1,000,000 bytes. One collection: 2,000 files and 50,000,000 bytes. One inquiry: 100
 exhibits, 500 lines, 1,000 comments. Short fields: 500 characters, on one line. Long fields:
-20,000 characters. Web addresses: 2,000 characters. Keys nested 32 or more deep are refused.
+20,000 characters. Web addresses: 2,000 characters, with no control or invisible characters.
+Keys nested 32 or more deep are refused.
 
 ## Editing by hand
 
 - A file with a mistake, including an unknown field, is listed as a problem and not loaded. The app
   never overwrites it.
-- Links and files that do not end in `.toml` are ignored.
+- Linked files and files that do not end in `.toml` are ignored. A linked `documents` or
+  `inquiries` folder is reported.
+- The app keeps an empty file, `.lock`, so that two running copies do not write at once.
 - Saving in the app rewrites the whole file, so TOML comments written by hand are lost.
-- `revision` and `updated` need not change. Raise `revision` when a page of that record may be open
-  in the app; otherwise saving that page replaces the hand edit.
+- `revision` and `updated` need not change. A page opened before the edit cannot save over it.
 
 ## Versions
 
