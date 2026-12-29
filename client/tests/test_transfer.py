@@ -1,0 +1,130 @@
+import io
+import stat
+import zipfile
+
+import pytest
+
+from corroborate import model, store, transfer
+from corroborate.model import Document, Exhibit, Inquiry
+
+DOC, SPARE = "doc-0123456789abcdef", "doc-fedcba9876543210"
+ONE, TWO = "inq-1111111111111111", "inq-2222222222222222"
+INFO, PATH = b'format = 1\ntitle = "t"\n', f"documents/{DOC}.toml"
+BODY = store.dump_record(Document(id=DOC, title="d"))
+
+
+def inquiry(record_id, cites, title="?") -> Inquiry:
+    return Inquiry(id=record_id, title=title, exhibits=[Exhibit(letter="A", target=cites)])
+
+
+@pytest.fixture
+def root(tmp_path):
+    root = tmp_path / "sender"
+    store.init_collection(root, "Sender")
+    for record in [Document(id=DOC, title="Photo"), Document(id=SPARE, title="Not cited")]:
+        store.save_record(root, record)
+    store.save_record(root, inquiry(ONE, DOC))
+    store.save_record(root, inquiry(TWO, ONE))
+    return root
+
+
+def make_zip(*entries, info=INFO) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped:
+        for name, content in [("collection.toml", info), *entries]:
+            zipped.writestr(name, content)
+    return buffer.getvalue()
+
+
+def as_given(name: str) -> zipfile.ZipInfo:
+    """An entry with exactly this name. On Windows, ZipInfo(name) would turn \\ into /."""
+    info = zipfile.ZipInfo()
+    info.filename = name
+    return info
+
+
+def refused(data, reason):
+    with pytest.raises(transfer.ImportRefused, match=reason):
+        transfer.read_zip(data)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../collection.toml", "documents/../../evil.toml", f"/{PATH}", PATH.replace("/", "\\"),
+        f"C:/{PATH}", f"C:{DOC}.toml", f"documents/{DOC.upper()}.toml", "Collection.toml",
+        f"Documents/{DOC}.toml", f"inquiries/{DOC}.toml", f"{PATH}\n", f"documents/x/{DOC}.toml",
+        "evil/",
+    ],
+)  # fmt: skip
+def test_unexpected_names_are_refused(name):
+    refused(make_zip((as_given(name), BODY)), "not a collection file")
+
+
+def entry(mode=0, method=zipfile.ZIP_DEFLATED) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(PATH)
+    info.external_attr, info.compress_type = mode << 16, method
+    return info
+
+
+def encrypted() -> bytes:
+    data = bytearray(make_zip())
+    data[data.find(b"PK\x01\x02") + 8] |= 1  # the flag in the central directory
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    "data, reason",
+    [
+        (b"not a zip", "not a readable zip"),
+        (make_zip((entry(stat.S_IFLNK | 0o777), "/etc/passwd")), "link or special"),
+        (make_zip((entry(stat.S_IFIFO), "")), "link or special"),
+        (make_zip((entry(method=zipfile.ZIP_BZIP2), BODY)), "compression"),
+        (encrypted(), "encrypted"),
+        (make_zip(info=b"format = 2"), "newer"),
+        (make_zip(info=b"format = "), "collection.toml:"),
+        (make_zip((f"documents/{SPARE}.toml", BODY)), "does not match"),
+        (make_zip((PATH, BODY + b"extra = 1")), "Extra inputs"),
+        (make_zip((PATH, b'url = "javascript:alert(1)"\n')), "http"),
+    ],
+)
+def test_other_hostile_zips_are_refused(data, reason):
+    refused(data, reason)
+
+
+def test_missing_collection_file_and_duplicate_names():
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zipped:
+        zipped.writestr("documents/", "")
+    refused(buffer.getvalue(), "no collection.toml")
+    with pytest.warns(UserWarning):
+        twice = make_zip(("collection.toml", INFO))
+    refused(twice, "twice")
+
+
+def test_size_limits(monkeypatch):
+    refused(make_zip((PATH, b"#" * (model.MAX_FILE_BYTES + 1))), "is too large")
+    data = make_zip((PATH, BODY), (f"documents/{SPARE}.toml", BODY))
+    for limit, value, reason in [
+        ("MAX_FILES", 2, "too many files"),
+        ("MAX_TOTAL_BYTES", len(INFO) + len(BODY), "too much data"),
+        ("MAX_ZIP_BYTES", len(data) - 1, "zip is too large"),
+    ]:
+        with monkeypatch.context() as patch:
+            patch.setattr(model, limit, value)
+            refused(data, reason)
+
+
+def test_a_false_size_in_the_header_is_not_believed():
+    data = make_zip((PATH, b"#" * 5_000_000))
+    true, false = (5_000_000).to_bytes(4, "little"), (10).to_bytes(4, "little")
+    refused(data.replace(true, false), "not a readable zip")
+
+
+def test_damaged_bytes_never_escape_as_another_error(root):
+    good = transfer.export_zip(root)
+    for at in range(len(good)):
+        try:
+            transfer.read_zip(good[:at] + bytes([good[at] ^ 0xFF]) + good[at + 1 :])
+        except transfer.ImportRefused:
+            pass

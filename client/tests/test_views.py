@@ -1,3 +1,5 @@
+import io
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -45,6 +47,11 @@ def add_inquiry(root, title, cites=(), answer="Yes", start="", **fields):
     return store.save_record(root, inquiry)
 
 
+def zip_names(response):
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zipped:
+        return set(zipped.namelist())
+
+
 def test_timeline_lists_dated_inquiries_in_order_with_state(client, root):
     gap = add_inquiry(root, "Later event", answer="", start="2007")
     first = add_inquiry(root, "Earlier <event>", start="2006-12", where="A house")
@@ -65,15 +72,29 @@ def test_empty_timeline_says_so(client):
     assert "No inquiry has a date yet." in client.get("/timeline").text
 
 
-def test_download_as_markdown(client, root):
+def test_downloads_hold_the_inquiry_and_what_it_cites(client, root):
     document = add_document(root)
+    other = add_document(root, "Unrelated")
     base = add_inquiry(root, "Base", cites=[document])
     top = add_inquiry(root, "Top", cites=[base])
+    one = {
+        "collection.toml",
+        f"documents/{document.id}.toml",
+        f"inquiries/{base.id}.toml",
+        f"inquiries/{top.id}.toml",
+    }
+
     markdown = client.get(f"/inquiries/{top.id}/export.md")
     assert markdown.text.startswith("# Top")
     assert markdown.headers["content-disposition"] == f'attachment; filename="top-{top.id}.md"'
+    single = client.get(f"/inquiries/{top.id}/export.zip")
+    assert single.headers["content-disposition"] == f'attachment; filename="top-{top.id}.zip"'
+    assert zip_names(single) == one
+    whole = client.get("/export.zip")
+    assert whole.headers["content-disposition"] == 'attachment; filename="collection.zip"'
+    assert zip_names(whole) == one | {f"documents/{other.id}.toml"}
 
 
-@pytest.mark.parametrize("name", ["export.md"])
+@pytest.mark.parametrize("name", ["export.md", "export.zip"])
 def test_download_of_an_unknown_inquiry_is_404(client, name):
     assert client.get(f"/inquiries/inq-0000000000000000/{name}").status_code == 404
