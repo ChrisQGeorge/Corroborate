@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_badge.html" import badge %}
+{% block title %}{{ inquiry.title }} - Corroborate{% endblock %}
+{% block content %}
+  <h1>{{ inquiry.title }}</h1>
+  {% include "_status.html" %}
+  {% if reason %}<p class="warning">Would not be published: {{ reason }}</p>{% endif %}
+  {% if state.withdrawn %}<p class="warning">The conclusion below no longer stands. A reason, if one was
+    given, is in the note or the comments.</p>{% endif %}
+  {% if inquiry.note %}<p class="note text">{{ inquiry.note }}</p>{% endif %}
+  {% if inquiry.when %}<p>When: {{ inquiry.when.text }}</p>{% endif %}
+  {% if inquiry.where %}<p>Where: {{ inquiry.where }}</p>{% endif %}
+
+  <h2>Exhibits</h2>
+  <ul>
+    {% for exhibit in inquiry.exhibits %}
+      {% set document = collection.documents.get(exhibit.target) %}
+      {% set cited = collection.inquiries.get(exhibit.target) %}
+      <li><strong>{{ exhibit.letter }}.</strong>
+        {% if document %}
+          <a href="../documents/{{ document.id }}.html">{{ document.title }}</a>
+          {% if document.url %}(<a href="{{ document.url }}" rel="noreferrer noopener">source</a>){% endif %}
+          <span class="muted">{{ document.source_id }}</span>
+          {% if document.sha256 %}<div class="muted">SHA-256: {{ document.sha256 }}</div>{% endif %}
+        {% elif cited %}
+          <a href="{{ cited.id }}.html">{{ cited.title }}</a>
+          <div class="text">Its conclusion: {{ cited.conclusion or "none yet" }}</div>
+        {% else %}
+          <span class="problems">{{ exhibit.target }} is not in this collection</span>
+        {% endif %}
+        {% if exhibit.part %}<div class="text">Part: {{ exhibit.part }}</div>{% endif %}
+      </li>
+    {% else %}
+      <li class="muted">No exhibits.</li>
+    {% endfor %}
+  </ul>
+
+  <h2>Questions and answers</h2>
+  <ol>
+    {% for line in inquiry.lines %}
+      <li id="{{ line.id }}"{% if line.is_gap %} class="gap"{% endif %}>
+        <strong class="text">{{ line.question }}</strong>
+        <div class="text">{{ line.answer or "Open gap." }}</div>
+        {% if line.exhibits %}<div class="muted">Exhibits: {{ line.exhibits|join(", ") }}</div>{% endif %}
+        {% for comment in inquiry.comments if comment.line == line.id %}
+          <div class="note text">{{ comment.by or "Comment" }}: {{ comment.text }}</div>
+        {% endfor %}
+      </li>
+    {% endfor %}
+  </ol>
+
+  <h2>Conclusion {% if state.label != "complete" %}{{ badge(state.label) }}{% endif %}</h2>
+  <p class="text">{{ inquiry.conclusion or "No conclusion yet." }}</p>
+
+  {% set line_ids = inquiry.lines|map(attribute="id")|list %}
+  {% for comment in inquiry.comments if comment.line not in line_ids %}
+    {% if loop.first %}<h2>Comments</h2>{% endif %}
+    <p class="note text">{{ comment.by or "Comment" }}: {{ comment.text }}</p>
+  {% endfor %}
+
+  {% if rests_on %}
+    <h2>Rests on</h2>
+    <ul>
+      {% for other in rests_on %}<li><a href="{{ other.id }}.html">{{ other.title }}</a></li>{% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if approvers %}
+    <h2>Approved by</h2>
+    <p class="muted">Each key is one reviewer the site trusts. Approval is not proof that this is true.</p>
+    <ul>
+      {% for key in approvers %}<li>Key {{ key }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}
