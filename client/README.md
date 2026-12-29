@@ -127,6 +127,35 @@ Being named in a document is not evidence of wrongdoing.
 return to what you typed. If it says the page is out of date (the app was restarted, or the record
 changed in another tab or on disk), copy what you typed, then reload.
 
+## DOJ files
+
+A source ID such as `EFTA00000333` (EFTA and 8 digits) is a US Department of Justice file number.
+Saving a document with one fills in its web address if that box is empty. An address already there
+is never changed, so after correcting a number, empty the box and save. This uses a table in the
+app, not the network. A file is named by its first page, so the number of a later page
+has no file of its own and its address will not work.
+
+**What has been confirmed.** On 2026-12-29 one file in each set below except 11 was found on justice.gov.
+That shows the file's number is in that set. It does **not** show where any set begins or ends: the
+ranges are unconfirmed, so an address near the edge of a set may be wrong.
+
+| Data set | Range used (unconfirmed) | Confirmed against justice.gov |
+|---|---|---|
+| 1 | 1 to 3158 | 333 |
+| 2 | 3159 to 3857 | 3159 |
+| 3 | 3858 to 5586 | 3858 |
+| 4 | 5705 to 8320 | 5705 |
+| 5 | 8409 to 8528 | 8409 |
+| 6 | 8529 to 8998 | 8529 |
+| 7 | 9016 to 9664 | 9016 |
+| 8 | 9676 to 39023 | 9676 |
+| 9 | 39025 to 1262781 | 254398 |
+| 10 | 1262782 to 2205654 | 1262782 |
+| 11 | 2205655 to 2730264 | **Nothing.** 2205655 was not found (404) |
+| 12 | 2730265 to 2858497 | 2730265 |
+
+A number outside these ranges gets no address.
+
 ## Sharing and importing
 
 - **One inquiry:** open it and choose **Download export.md** (readable text) or **Download

@@ -14,6 +14,14 @@
       <dd>{{ document.sha256 }}
         {% if document.sha256_date %}<span class="muted">taken {{ document.sha256_date }}</span>{% endif %}</dd>{% endif %}
   </dl>
+  {% if doj_note %}
+    <p class="note">{{ doj_note }}
+      {% if doj_link and not document.url %}Saving the document fills in the link.{% endif %}
+      {% if doj_link and document.url and document.url != doj_link and "/epstein/files/" in document.url %}
+        The address above is not the one for this number. To fill that one in, empty the address
+        box and save.{% endif %}</p>
+  {% endif %}
+
 
   {% if document.sha256 %}
     <h2>Check a file</h2>
