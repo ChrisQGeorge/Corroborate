@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_badge.html" import badge %}
+{% block title %}{{ document.title }} - Corroborate{% endblock %}
+{% block content %}
+  <h1>{{ document.title }}</h1>
+  <dl>
+    {% if document.url %}<dt>Address</dt>
+      <dd><a href="{{ document.url }}" rel="noreferrer noopener">{{ document.url }}</a></dd>{% endif %}
+    {% if document.source_id %}<dt>Source ID</dt><dd>{{ document.source_id }}</dd>{% endif %}
+    {% if document.publisher %}<dt>Publisher</dt><dd>{{ document.publisher }}</dd>{% endif %}
+    {% if document.date %}<dt>Date</dt><dd>{{ document.date }}</dd>{% endif %}
+    {% if document.notes %}<dt>Notes</dt><dd class="text">{{ document.notes }}</dd>{% endif %}
+    {% if document.sha256 %}<dt>SHA-256</dt>
+      <dd>{{ document.sha256 }}
+        {% if document.sha256_date %}<span class="muted">taken {{ document.sha256_date }}</span>{% endif %}</dd>{% endif %}
+  </dl>
+
+  <h2>Cited by</h2>
+  <ul>
+    {% for inquiry, label in citing %}
+      <li><a href="../inquiries/{{ inquiry.id }}.html">{{ inquiry.title }}</a> {{ badge(label) }}</li>
+    {% else %}
+      <li class="muted">No inquiry cites this document.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

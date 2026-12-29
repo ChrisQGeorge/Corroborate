@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_badge.html" import badge %}
+{% block title %}Timeline - Corroborate{% endblock %}
+{% block content %}
+  <h1>Timeline</h1>
+  <p class="muted">Built from the date on each inquiry. Inquiries without a date are not listed.</p>
+  <ul>
+    {% for entry in entries %}
+      <li>
+        <strong>{{ entry.when.text }}</strong>
+        <a href="inquiries/{{ entry.inquiry_id }}.html">{{ entry.title }}</a>
+        {{ badge(entry.label) }}
+        {% if entry.where %}<div class="muted">{{ entry.where }}</div>{% endif %}
+      </li>
+    {% else %}
+      <li>No inquiry has a date yet.</li>
+    {% endfor %}
+  </ul>
+{% endblock %}

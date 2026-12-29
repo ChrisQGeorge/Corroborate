@@ -1,19 +1,107 @@
-"""Writing a folder of web pages without damaging anything that was there."""
+"""A collection as a folder of plain HTML that any web server can host.
+
+All collection text is hostile: templates escape everything, and the pages run no script
+and load nothing from elsewhere.
+"""
 
 import re
 from pathlib import Path
 
-from . import store
-from .model import DOCUMENT_ID, INQUIRY_ID
+import jinja2
 
+from . import checks, review, store, timeline, transfer
+from .model import DOCUMENT_ID, INQUIRY_ID, Collection, CollectionInfo, by_title
+
+_HERE = Path(__file__).parent
+# The second folder is for _badge.html and _status.html, which the app also uses.
+_templates = jinja2.Environment(
+    loader=jinja2.FileSystemLoader([_HERE / "site_templates", _HERE / "web" / "templates"]),
+    autoescape=True,
+)
 LIST = ".corroborate-site"  # in the output folder: the files this tool wrote there
-
-
 # The only names it will ever delete, whatever the list says.
 _OURS = (
     rf"index\.html|timeline\.html|style\.css|collection\.zip"
     rf"|(inquiries/{INQUIRY_ID}|documents/{DOCUMENT_ID})\.html"
 )
+
+
+def _visible(collection: Collection, published: review.Publication, trust) -> Collection:
+    """Published inquiries and the documents they cite. Nothing else reaches the site."""
+    inquiries = {i: r for i, r in collection.inquiries.items() if i in published.approvers}
+    cited = {exhibit.target for r in inquiries.values() for exhibit in r.exhibits}
+    documents = {i: r for i, r in collection.documents.items() if i in cited}
+    # Not collection.toml: nobody reviewed it.
+    info = CollectionInfo(title=trust.title, licence=trust.licence)
+    return Collection(info=info, documents=documents, inquiries=inquiries)
+
+
+def _render(name: str, **context) -> bytes:
+    return _templates.get_template(name).render(context).encode("utf-8")
+
+
+def _inquiry_page(
+    shown: Collection, inquiry_id: str, approvers: list[str], preview: bool, reason: str
+) -> bytes:
+    _, under = checks.rests_on(shown, inquiry_id)
+    return _render(
+        "inquiry.html",
+        up="../",
+        preview=preview,
+        reason=reason,
+        collection=shown,
+        inquiry=shown.inquiries[inquiry_id],
+        state=checks.state_of(shown, inquiry_id),
+        problems=checks.problems(shown, inquiry_id),
+        rests_on=by_title(shown.inquiries[i] for i in under - {inquiry_id}),
+        approvers=[key[:16] for key in approvers],
+        inquiry_base="",  # for _status.html: its links go to the page next door
+        inquiry_suffix=".html",
+    )
+
+
+def _document_page(shown: Collection, document_id: str, preview: bool) -> bytes:
+    citing = [shown.inquiries[i] for i in checks.cited_by(shown, document_id)]
+    return _render(
+        "document.html",
+        up="../",
+        preview=preview,
+        document=shown.documents[document_id],
+        citing=[(i, checks.state_of(shown, i.id).label) for i in citing],
+    )
+
+
+def _pages(
+    shown: Collection, published: review.Publication, preview: bool, reasons: dict[str, str]
+) -> dict[str, bytes]:
+    """Every file of the site, by its name inside the output folder."""
+    listed = by_title(shown.inquiries.values())
+    pages = {
+        "index.html": _render(
+            "index.html",
+            up="",
+            preview=preview,
+            info=shown.info,
+            listed=[(i, checks.state_of(shown, i.id).label) for i in listed],
+            reasons=reasons,
+            documents=by_title(shown.documents.values()),
+        ),
+        "timeline.html": _render(
+            "timeline.html", up="", preview=preview, entries=timeline.entries(shown)
+        ),
+        "style.css": (_HERE / "web" / "static" / "style.css").read_bytes(),
+        "collection.zip": transfer.zip_bytes(
+            shown.info, shown.records.values(), published.statements
+        ),
+    }
+    for inquiry_id in shown.inquiries:
+        approvers = published.approvers.get(inquiry_id, [])
+        reason = reasons.get(inquiry_id, "")
+        page = _inquiry_page(shown, inquiry_id, approvers, preview, reason)
+        pages[f"inquiries/{inquiry_id}.html"] = page
+    for document_id in shown.documents:
+        pages[f"documents/{document_id}.html"] = _document_page(shown, document_id, preview)
+    return pages
 
 
 def _old_files(root: Path, out: Path) -> list[str]:

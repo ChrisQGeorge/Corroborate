@@ -1,7 +1,7 @@
 {# The badge, what the inquiry rests on and its faults of form. None of it blocks saving. #}
 {% from "_badge.html" import badge %}
 {% macro links(ids) %}
-  {% for id in ids %}<a href="/inquiries/{{ id }}">{{ collection.inquiries[id].title }}</a>{{ ", " if not loop.last }}{% endfor %}
+  {% for id in ids %}<a href="{{ inquiry_base|default('/inquiries/') }}{{ id }}{{ inquiry_suffix|default('') }}">{{ collection.inquiries[id].title }}</a>{{ ", " if not loop.last }}{% endfor %}
 {% endmacro %}
 <p>{{ badge(state.label) }}</p>
 {% if state.withdrawn %}<p class="warning">This inquiry is withdrawn.</p>{% endif %}
