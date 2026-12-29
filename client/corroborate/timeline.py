@@ -1,10 +1,10 @@
 """The timeline. It is generated from each inquiry's when and where, never typed."""
 
 from .checks import state_of
-from .model import Archive, TimelineEntry
+from .model import Collection, TimelineEntry
 
 
-def entries(archive: Archive) -> list[TimelineEntry]:
+def entries(collection: Collection) -> list[TimelineEntry]:
     """Every dated inquiry, earliest first. Withdrawn ones stay, labelled as such."""
     found = [
         TimelineEntry(
@@ -12,9 +12,9 @@ def entries(archive: Archive) -> list[TimelineEntry]:
             title=inquiry.title,
             when=inquiry.when,
             where=inquiry.where,
-            label=state_of(archive, inquiry.id).label,
+            label=state_of(collection, inquiry.id).label,
         )
-        for inquiry in archive.inquiries.values()
+        for inquiry in collection.inquiries.values()
         if inquiry.when
     ]
     # Dates are YYYY[-MM[-DD]] text, so text order is date order.
