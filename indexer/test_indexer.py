@@ -1,5 +1,5 @@
 """Tests against a local fake server with a fake clock. Nothing here leaves the machine."""
-import hashlib, io, os, sqlite3, tempfile, threading, time, unittest, zlib
+import functools, hashlib, io, os, sqlite3, tempfile, threading, time, unittest, zlib
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -164,6 +164,40 @@ class IndexerTest(unittest.TestCase):
         self.assertEqual(self.numbers(), [100])
         self.run_sets({1: (100, 102)})
         self.assertEqual(self.numbers(), [100, 100, 102])
+
+    def test_a_lasting_failure_is_passed_on_the_third_run(self):
+        self.serve(100, pdf(2))
+        self.serve(102, status=400)
+        self.serve(105, pdf(1))
+        ranges = {1: (100, 105)}
+        self.run_sets(ranges)
+        self.run_sets(ranges)
+        self.assertEqual(self.numbers(), [100, 102, 102])  # two failures start no walk
+        self.run_sets(ranges)
+        self.assertEqual(self.numbers()[3:], [102, 103, 104, 105])
+        self.assertIn((105, "hashed", hashlib.sha256(pdf(1)).hexdigest()), self.rows())
+        out = io.StringIO()
+        local = functools.partial(ix.Indexer, base=f"http://127.0.0.1:{self.server.server_port}",
+                                  clock=lambda: self.server.now, sleep=self.sleep,
+                                  mono=lambda: self.server.now)
+        with mock.patch.dict(ix.RANGES, ranges, clear=True), mock.patch.object(
+                ix, "Indexer", local), redirect_stderr(out):
+            ix.main(["run", self.path])
+        self.assertEqual(self.numbers()[7:], [102])  # still retried, nothing else asked again
+        self.assertIn("numbers in state failed: 1", out.getvalue())
+
+    def test_a_one_off_failure_is_not_walked_past(self):
+        self.serve(100, status=400)
+        self.serve(100, pdf(3))
+        for _ in range(2):
+            self.run_sets({1: (100, 103)})
+        self.assertEqual(self.numbers(), [100, 100, 103])
+
+    def test_a_lasting_failure_on_the_last_number_of_a_set(self):
+        self.serve(101, b"%PDF-half", Content_Length="20")
+        for _ in range(4):
+            self.run_sets({1: (100, 101), 2: (200, 200)})
+        self.assertEqual(self.numbers(), [200, 100, 101, 101, 101, 101])  # smallest set first
 
     def test_large_file_is_counted_and_unpacking_is_still_limited(self):
         self.serve(100, pdf(2) + b"%" * (33 * 1024 * 1024) + TRAILER)

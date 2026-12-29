@@ -143,6 +143,13 @@ class Indexer:
         for number, in ended:
             self.follow(number)
 
+    def failed_count(self):
+        """Numbers whose latest result is a failure, also those a cut run has not retried."""
+        return self.db.execute(
+            "SELECT COUNT(*) FROM results WHERE status='failed' AND rowid IN (SELECT MAX(rowid) "
+            "FROM results GROUP BY number) AND number NOT IN "
+            "(SELECT number FROM queue WHERE state='skipped')").fetchone()[0]
+
     def run(self, priority=(), limit=None, recheck=False):
         self.requests, self.limit = 0, limit
         with self.db:
@@ -258,6 +265,10 @@ class Indexer:
                             ("failed" if result["status"] == "failed" else "done", result["number"]))
             if result["status"] in ("hashed", "missing"):
                 self.follow(result["number"], result["next_number"])
+            elif result["status"] == "failed" and self.db.execute(  # one row is one run
+                    "SELECT COUNT(*) >= 3 AND MIN(status='failed') FROM results WHERE number=?",
+                    (result["number"],)).fetchone()[0]:
+                self.follow(result["number"])  # walk past it; it stays failed and is retried
 
 
 def export(path, out):
@@ -304,6 +315,7 @@ def main(argv=None):
             indexer.run(args.priority, args.limit, args.recheck)
         finally:
             print(f"requests made: {indexer.requests}", file=sys.stderr)
+            print(f"numbers in state failed: {indexer.failed_count()}", file=sys.stderr)
             indexer.close()
     except Stop as stop:
         sys.exit(f"STOPPED: {stop}")

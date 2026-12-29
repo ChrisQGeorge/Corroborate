@@ -29,7 +29,9 @@ missing, or a file is hashed but its page count is unknown, it queues N+1 and go
 until it finds a file, so there is no gap. It never goes past the end of the data set.
 A long run of missing numbers is normal. A database made by an earlier version is
 carried on the same way, without asking again for numbers already done. A failed
-request is tried again on the next run.
+request is tried again on every later run. After failing in three runs a number no longer
+holds up its data set: the next number is asked too. A run ends by saying how many numbers
+are in state `failed`.
 
 A file is held in memory while its pages are counted, whatever its size, so memory use
 grows with the largest file. Unpacked object data is limited to 64 MB; past that the
