@@ -4,6 +4,7 @@ An imported zip is hostile: it is never unpacked to disk, it is checked whole be
 anything is written, and nothing is replaced unless the user saw the change and chose it.
 """
 
+import hashlib
 import io
 import re
 import stat
@@ -11,13 +12,17 @@ import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from . import checks, model, store
+from . import checks, model, review, signing, store
 from .model import Change, Collection, CollectionInfo, ImportPlan, Inquiry, Record
 
 # The only names a zip may hold. They allow no "..", absolute path, backslash, drive
 # letter or upper case, so no two of them can land on the same file on any system.
-_NAME = rf"collection\.toml|documents/{model.DOCUMENT_ID}\.toml|inquiries/{model.INQUIRY_ID}\.toml"
-_FOLDERS = ("documents/", "inquiries/")  # entries some zip tools add; ignored
+_NAME = (
+    rf"collection\.toml|documents/{model.DOCUMENT_ID}\.toml|inquiries/{model.INQUIRY_ID}\.toml"
+    rf"|signatures/{model.INQUIRY_ID}/[0-9a-f]{{64}}\.sig"
+)
+# Folder entries some zip tools add; ignored.
+_FOLDERS = rf"documents/|inquiries/|signatures/(?:{model.INQUIRY_ID}/)?"
 # Other compression methods can unpack without bound from a single read.
 _METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
@@ -39,7 +44,12 @@ def export_zip(root: Path, inquiry_id: str | None = None) -> bytes:
             raise KeyError(inquiry_id)
         documents, inquiries = checks.rests_on(collection, inquiry_id)
     records = collection.records
-    return zip_bytes(collection.info, [records[i] for i in documents | inquiries])
+    signatures = {
+        name: statement.data
+        for inquiry in inquiries
+        for name, statement in review.statements(root, inquiry)[0].items()
+    }
+    return zip_bytes(collection.info, [records[i] for i in documents | inquiries], signatures)
 
 
 def zip_bytes(
@@ -76,8 +86,10 @@ def _unpack(data: bytes) -> dict[str, bytes]:
     files: dict[str, bytes] = {}
     total = 0
     with zipfile.ZipFile(io.BytesIO(data)) as zipped:
-        entries = [e for e in zipped.infolist() if e.orig_filename not in _FOLDERS]
-        if len(entries) > model.MAX_FILES:
+        entries = [e for e in zipped.infolist() if not re.fullmatch(_FOLDERS, e.orig_filename)]
+        # Statements are counted apart: a reviewed collection has several for each record.
+        plain = sum(not e.orig_filename.startswith("signatures/") for e in entries)
+        if plain > model.MAX_FILES or len(entries) > 5 * model.MAX_FILES:
             raise ImportRefused("The zip holds too many files.")
         for entry in entries:
             _check_entry(entry)
@@ -92,6 +104,26 @@ def _unpack(data: bytes) -> dict[str, bytes]:
                 raise ImportRefused("The zip unpacks to too much data.")
             files[entry.filename] = content
     return files
+
+
+def _check_statement(name: str, content: bytes) -> None:
+    _, inquiry, file_name = name.split("/")
+    try:
+        statement = signing.read_statement(content)
+    except ValueError:
+        raise ImportRefused(f"{name} is not a validly signed statement.") from None
+    if file_name != signing.file_name(content) or statement.inquiry != inquiry:
+        raise ImportRefused(f"{name}: the statement does not belong under that name.")
+
+
+def load_local(root: Path) -> Collection:
+    """The collection as an import compares it: with the names of the statements it has."""
+    collection = store.load_collection(root)
+    # Only good files count as present, so importing a good copy repairs a damaged one.
+    folders = [folder.name for folder in root.glob("signatures/*")]
+    names = [name for i in folders for name in review.statements(root, i)[0]]
+    collection.signatures = dict.fromkeys(names, b"")
+    return collection
 
 
 def read_zip(data: bytes) -> Collection:
@@ -109,6 +141,10 @@ def read_zip(data: bytes) -> Collection:
     collection = Collection()
     for name, content in files.items():
         folder, _, file_name = name.rpartition("/")
+        if folder.startswith("signatures/"):
+            _check_statement(name, content)
+            collection.signatures[name] = content
+            continue
         try:
             record = store.parse_record(folder or "collection", content)
         except ValueError as error:
@@ -203,21 +239,42 @@ def plan_import(local: Collection, incoming: Collection) -> ImportPlan:
     """What an import would add, leave alone, or replace if asked."""
     plan = ImportPlan()
     existing, titles = local.records, titles_of(incoming, local)
+    # A signature covers exact bytes, so a copy that only differs in its save date matters
+    # when an incoming statement is about that copy.
+    signed = {
+        sha
+        for content in incoming.signatures.values()
+        for sha in signing.read_statement(content).records.values()
+    }
     for record_id, record in incoming.records.items():
         if record_id not in existing:
             plan.new.append(record_id)
-        elif _content(record) == _content(existing[record_id]):
-            plan.same.append(record_id)
+            continue
+        mine = existing[record_id]
+        if _content(record) != _content(mine):
+            plan.changed.append(_change(mine, record, titles))
+        elif record != mine and hashlib.sha256(store.dump_record(record)).hexdigest() in signed:
+            change = _change(mine, record, titles)
+            change.fields = [("Saved (the signatures are for this copy)", mine.updated,
+                              record.updated)]
+            plan.changed.append(change)
         else:
-            plan.changed.append(_change(existing[record_id], record, titles))
+            plan.same.append(record_id)
+    plan.signatures = sorted(incoming.signatures.keys() - local.signatures.keys())
     info = local.info
     blank = not (existing or local.errors or info.title or info.licence or info.note)
     plan.take_info = blank and incoming.info != info
     return plan
 
 
-def _check_writes(root: Path, local: Collection, writes: list[Record]) -> None:
+def _check_writes(
+    root: Path, local: Collection, writes: list[Record], signatures: list[str]
+) -> None:
     """Everything that could stop a write part way is looked for before the first one."""
+    for name in signatures:
+        for folder in (root / name).parents[:2]:
+            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+                raise ImportRefused(f"{folder.name} is not a plain folder; nothing was imported.")
     merged = local.records
     for record in writes:
         path = store.record_path(root, record.id)
@@ -242,19 +299,23 @@ def _check_writes(root: Path, local: Collection, writes: list[Record]) -> None:
 def apply_import(
     root: Path, incoming: Collection, plan: ImportPlan, replace: set[str]
 ) -> list[str]:
-    """Write the new records and the changed ones named in replace. Returns the ids written.
+    """Write the new records, the changed ones named in replace, and the new statements.
+
+    Returns the ids of the records written.
 
     plan is what the user was shown; if the collection no longer matches it, nothing happens.
     """
     with store.locked(root):
-        local = store.load_collection(root)
+        local = load_local(root)
         if plan_import(local, incoming) != plan:
             raise PlanChanged("The collection changed since the preview; nothing was imported.")
         chosen = [change.id for change in plan.changed if change.id in replace]
         writes = [incoming.records[record_id] for record_id in [*plan.new, *chosen]]
-        _check_writes(root, local, writes)
+        _check_writes(root, local, writes, plan.signatures)
         for record in writes:
             store.write_record(root, record)  # keeps the sender's revision
         if plan.take_info:
             store.write_info(root, incoming.info)
+        for name in plan.signatures:
+            store._write(root / name, incoming.signatures[name])
     return [record.id for record in writes]

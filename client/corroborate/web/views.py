@@ -6,7 +6,7 @@ import secrets
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from corroborate import export, timeline, transfer
+from corroborate import export, signing, timeline, transfer
 from corroborate.model import MAX_ZIP_BYTES, Collection, Inquiry
 from corroborate.web.common import chosen_file, get_or_404, load, render
 
@@ -53,14 +53,15 @@ def export_one(request: Request, inquiry_id: str):
 
 @router.get("/import")
 def show_import(
-    request: Request, added: int | None = None, replaced: int = 0, kept: int = 0
+    request: Request, added: int | None = None, replaced: int = 0, kept: int = 0, signed: int = 0
 ):
-    return render(request, "import.html", added=added, replaced=replaced, kept=kept)
+    counts = {"added": added, "replaced": replaced, "kept": kept, "signed": signed}
+    return render(request, "import.html", **counts)
 
 
 def _preview(request: Request, incoming: Collection, status: int = 200, message: str = ""):
     """Show what importing would do, and hold exactly that until it is confirmed."""
-    local = load(request)
+    local = transfer.load_local(request.app.state.root)
     plan = transfer.plan_import(local, incoming)
     import_id = secrets.token_hex(8)
     request.app.state.pending_import = (import_id, incoming, plan)  # one at a time
@@ -75,6 +76,8 @@ def _preview(request: Request, incoming: Collection, status: int = 200, message:
         import_id=import_id,
         plan=plan,
         new=new,
+        signed=[signing.read_statement(incoming.signatures[n]) for n in plan.signatures],
+        titles=titles,
         info=incoming.info,
     )
 
@@ -110,4 +113,5 @@ async def apply_import(request: Request):
     request.app.state.pending_import = None
     added, replaced = len(plan.new), len(written) - len(plan.new)
     kept = len(plan.changed) - replaced
-    return RedirectResponse(f"/import?added={added}&replaced={replaced}&kept={kept}", 303)
+    counts = f"added={added}&replaced={replaced}&kept={kept}&signed={len(plan.signatures)}"
+    return RedirectResponse(f"/import?{counts}", 303)
