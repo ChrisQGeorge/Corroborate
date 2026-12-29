@@ -85,5 +85,29 @@
     <label>Answer (blank = open gap) <textarea name="new_answer"></textarea></label>
     {{ letter_boxes("new_exhibits", []) }}
     <button name="action" value="save:lines">Add line</button>
+
+    <h2 id="comments">Review comments</h2>
+    {% set line_ids = inquiry.lines|map(attribute="id")|list %}
+    {% for comment in inquiry.comments %}
+      <p class="note">{{ comment.by or "Comment" }}
+        {% if comment.line in line_ids %}on line {{ line_ids.index(comment.line) + 1 }}{% endif %}: {{ comment.text }}</p>
+      {{ confirm("Delete comment " ~ loop.index, "delete-comment:" ~ comment.id) }}
+    {% endfor %}
+    <label>About <select name="comment_line">
+      <option value="">The whole inquiry</option>
+      {% for line in inquiry.lines %}<option value="{{ line.id }}">Line {{ loop.index }}</option>{% endfor %}
+    </select></label>
+    <label>Your name (optional) <input name="comment_by" maxlength="500"></label>
+    <label>Comment <textarea name="comment_text"></textarea></label>
+    <button name="action" value="save:comments">Add comment</button>
+
+    <h2>{{ "Restore" if inquiry.withdrawn else "Withdraw" }}</h2>
+    <p>A withdrawn inquiry is kept. Everything that cites it is flagged.</p>
+    <button name="action" value="{{ 'restore' if inquiry.withdrawn else 'withdraw' }}">
+      {{ "Restore this inquiry" if inquiry.withdrawn else "Withdraw this inquiry" }}</button>
+
+    <h2>Delete</h2>
+    <p class="muted">For a mistake or a test. An inquiry that another one cites cannot be deleted.</p>
+    {{ confirm("Delete this inquiry", "delete-inquiry") }}
   </form>
 {% endblock %}
