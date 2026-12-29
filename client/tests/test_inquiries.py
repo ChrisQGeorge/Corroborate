@@ -247,3 +247,11 @@ def test_tick_boxes_say_which_exhibit_they_mean(client, tmp_path):
     store.save_record(tmp_path, Inquiry(id="inq-3333333333333333", title="Citer", exhibits=[exhibit]))
     editor = client.get("/inquiries/inq-3333333333333333/edit").text
     assert "Exhibit A:\n        Flight log" in editor and "(page 2)" in editor
+
+
+def test_a_refused_delete_says_who_cites_it(client, tmp_path):
+    exhibit = Exhibit(letter="A", target=DOC, part="page 2")
+    store.save_record(tmp_path, Inquiry(id="inq-3333333333333333", title="Citer", exhibits=[exhibit]))
+    version = store.version_of(store.load_collection(tmp_path).documents[DOC])
+    with pytest.raises(store.StoreError, match="cited by “Citer”"):
+        store.delete_record(tmp_path, DOC, version)
