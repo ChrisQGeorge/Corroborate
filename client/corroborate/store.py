@@ -279,8 +279,10 @@ def save_record(root: Path, record: Record, version: str | None = None) -> Recor
 def delete_record(root: Path, record_id: str, version: str) -> None:
     """Remove a record that nothing cites."""
     with locked(root):
-        if checks.cited_by(load_collection(root), record_id):
-            raise StoreError("Not deleted: an inquiry cites it. Remove that exhibit first.")
+        collection = load_collection(root)
+        if citing := checks.cited_by(collection, record_id):
+            names = ", ".join(f"“{collection.inquiries[i].title}”" for i in citing)
+            raise StoreError(f"Not deleted: cited by {names}. Remove that exhibit first.")
         path = record_path(root, record_id)
         _on_disk(path, version)
         try:
