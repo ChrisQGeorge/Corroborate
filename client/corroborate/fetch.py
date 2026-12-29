@@ -9,10 +9,13 @@ import hashlib
 import http.client
 import logging
 import queue
+import socket
+import sqlite3
 import ssl
 import threading
 import time
 import tomllib
+from contextlib import closing, contextmanager
 from datetime import date
 from pathlib import Path
 
@@ -61,15 +64,11 @@ def _refusal(response: http.client.HTTPResponse) -> str:
 def _hash_body(response: http.client.HTTPResponse) -> str:
     digest, size, start = hashlib.sha256(), 0, b""
     expected = response.length  # counts down as the body is read
-    deadline = time.monotonic() + TIME_LIMIT
-    # read1 returns what has arrived, so a very slow sender cannot outlast the deadline.
     while chunk := response.read1(1024 * 1024):
         size += len(chunk)
         start += chunk[: 5 - len(start)]
         if size > SIZE_LIMIT:
             raise Failed("The file is larger than this app will get.")
-        if time.monotonic() > deadline:
-            raise Failed("Getting the file took too long.")
         digest.update(chunk)
     if expected is not None and size != expected:
         raise Failed("The download was cut off.")
@@ -78,22 +77,80 @@ def _hash_body(response: http.client.HTTPResponse) -> str:
     return digest.hexdigest()
 
 
+def _cut(sock: socket.socket) -> None:
+    """End a connection from another thread, so that a read waiting on it returns."""
+    try:
+        # The plain socket's shutdown: SSLSocket's own would drop TLS under a running read.
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass  # already closed
+
+
 def download_hash(number: int, connect=connect) -> str:
     """The SHA-256 of the file with this number. Failed if it cannot be had whole."""
     path = doj.path_of(number)
     if path is None:
         raise Failed("This number is in no known data set.")
-    connection = connect()
+    # One limit for the whole request. The socket's own timeout starts again with every
+    # byte, so a sender dripping headers or chunk framing would never reach it.
+    deadline = time.monotonic() + TIME_LIMIT
+    connection, timer, sha256, failure = connect(), None, "", None
     try:
+        connection.connect()
+        # Kept here: http.client lets go of it when the answer says "close".
+        timer = threading.Timer(max(0, deadline - time.monotonic()), _cut, [connection.sock])
+        timer.daemon = True
+        timer.start()
         connection.request("GET", path, headers=HEADERS)
         response = connection.getresponse()
         if refusal := _refusal(response):
             raise Failed(refusal)
-        return _hash_body(response)
+        sha256 = _hash_body(response)
+    except Failed as error:
+        failure = error
     except (OSError, http.client.HTTPException):
-        raise Failed("Could not get the whole file from justice.gov.") from None
+        failure = Failed("Could not get the whole file from justice.gov.")
     finally:
+        if timer:
+            timer.cancel()
         connection.close()
+    # A cut connection can look like a complete answer, so the clock has the last word.
+    if time.monotonic() >= deadline:
+        raise Failed("Getting the file took too long.")
+    if failure:
+        raise failure
+    return sha256
+
+
+@contextmanager
+def turn(settings: Path, gap: float):
+    """Wait to be the only request of this user, `gap` seconds after the last one.
+
+    Two files beside the settings carry this across running copies and restarts: a lock,
+    which the system drops if the app dies, and the time of the last request.
+    """
+    stamp = settings.with_name(settings.name + ".last-request")
+    lock = sqlite3.connect(settings.with_name(settings.name + ".lock"), timeout=1)
+    with closing(lock):
+        while True:
+            try:
+                lock.execute("BEGIN EXCLUSIVE")
+                break
+            except sqlite3.OperationalError as error:
+                if "locked" not in str(error):
+                    raise
+        try:
+            last = float(stamp.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            last = 0.0
+        # Never longer than the gap, whatever the computer's clock has done since.
+        time.sleep(min(gap, max(0, last + gap - time.time())))
+        # Written before the request too, in case the app is closed during it.
+        stamp.write_text(str(time.time()), encoding="utf-8")
+        try:
+            yield
+        finally:
+            stamp.write_text(str(time.time()), encoding="utf-8")
 
 
 def wants_hash(collection: Collection, document: Document) -> bool:
@@ -122,7 +179,6 @@ class Fetcher:
         self._queue: queue.Queue[str] = queue.Queue()
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
-        self._last = float("-inf")
 
     def consent(self) -> bool | None:
         """True, False, or None if there is no readable answer."""
@@ -193,7 +249,14 @@ class Fetcher:
                 self._queue.task_done()
 
     def _get(self, document_id: str) -> str:
-        time.sleep(max(0, self._last + self.gap - time.monotonic()))
+        try:
+            with turn(self.settings, self.gap):
+                return self._get_now(document_id)
+        except (OSError, sqlite3.Error):
+            logging.getLogger(__name__).exception("could not take a turn")
+            return "Nothing was requested: the app could not keep its requests apart."
+
+    def _get_now(self, document_id: str) -> str:
         # Looked at again here: things may have changed while this waited its turn.
         collection = store.load_collection(self.root)
         document = collection.documents.get(document_id)
@@ -205,8 +268,6 @@ class Fetcher:
             sha256 = download_hash(number, self.connect)
         except Failed as error:
             return str(error)
-        finally:
-            self._last = time.monotonic()
         document = store.load_collection(self.root).documents.get(document_id)
         if document is None or document.sha256 or doj.number_of(document.source_id) != number:
             return "The document changed in the meantime, so nothing was recorded."

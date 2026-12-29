@@ -57,10 +57,11 @@ def _hash_and_date(
         values["sha256_date"] = today
 
 
-def _fill_link(values: dict[str, str], old_source_id: str) -> None:
-    """Offer the DOJ address. A link the user typed is never replaced."""
-    # An address filled in for the old number is ours, so it follows a corrected number.
-    if values["url"] in ("", doj.link(old_source_id)):
+def _fill_link(values: dict[str, str]) -> None:
+    """Offer the DOJ address, in an empty box only."""
+    # What is there is never changed: the user may have typed the very address we would
+    # have filled in, and nothing tells the two apart.
+    if not values["url"]:
         values["url"] = doj.link(values["source_id"])
 
 
@@ -77,7 +78,7 @@ def _fields(form: FormData, old: Document | None = None) -> dict[str, str]:
             "This file differs from the one that was cited, so nothing was saved. "
             "To record this file instead, also tick “Replace the recorded hash”.",
         )
-    _fill_link(values, old.source_id if old else "")
+    _fill_link(values)
     return values
 
 

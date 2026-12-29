@@ -52,9 +52,26 @@ def test_saving_fills_the_link_but_never_replaces_a_typed_one(tmp_path):
         return store.load_collection(tmp_path).documents[document.id].url
 
     assert change(source_id="EFTA00000333", url=LINK) == LINK
-    # A corrected number moves the link that was filled in, or removes it.
-    assert change(source_id="EFTA00003159", url=LINK).endswith("DataSet%202/EFTA00003159.pdf")
-    assert change(source_id="EFTA00005600", url=doj.link("EFTA00003159")) == ""
+    # An address in the box is never changed: it may be one the user typed.
+    assert change(source_id="EFTA00003159", url=LINK) == LINK
+    assert "not the one for this number" in client.get(path).text
+    assert change(source_id="EFTA00003159", url="").endswith("DataSet%202/EFTA00003159.pdf")
+    assert change(source_id="EFTA00005600", url="") == ""
     assert "No link" in client.get(path).text
     typed = "https://example.org/mine"
     assert change(source_id="EFTA00000333", url=typed) == typed
+
+
+@pytest.mark.parametrize("new_id", ["", "EFTA00003159"])
+def test_a_typed_address_like_ours_survives_a_change_of_number(tmp_path, new_id):
+    store.init_collection(tmp_path)
+    app = create_app(tmp_path, PORT)
+    client = TestClient(app, base_url=OWN, headers={"origin": OWN})
+    typed = doj.link("EFTA00000333")
+    data = {"token": app.state.token, "title": "t", "source_id": "EFTA00000333", "url": typed}
+    path = client.post("/documents", data=data, follow_redirects=False).headers["location"]
+    [document] = store.load_collection(tmp_path).documents.values()
+    data |= {"source_id": new_id, "version": store.version_of(document)}
+    client.post(path, data=data)
+    [document] = store.load_collection(tmp_path).documents.values()
+    assert (document.source_id, document.url) == (new_id, typed)

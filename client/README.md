@@ -131,8 +131,9 @@ changed in another tab or on disk), copy what you typed, then reload.
 ## DOJ files
 
 A source ID such as `EFTA00000333` (EFTA and 8 digits) is a US Department of Justice file number.
-Saving a document with one fills in its web address, unless you typed one yourself. This uses a
-table in the app, not the network. A file is named by its first page, so the number of a later page
+Saving a document with one fills in its web address if that box is empty. An address already there
+is never changed, so after correcting a number, empty the box and save. This uses a table in the
+app, not the network. A file is named by its first page, so the number of a later page
 has no file of its own and its address will not work.
 
 **Getting the hash.** When a cited DOJ document has no hash, the app can get the file from
@@ -143,12 +144,14 @@ has no file of its own and its address will not work.
 
 If you say yes, it happens when you save such a document or a new exhibit that cites one, or press
 **Get the SHA-256 from justice.gov** on its page. It never happens when the app starts, loads files
-or imports a zip. One request is made at a time, at least 10 seconds apart, over https, without
+or imports a zip. One request is made at a time, at least 10 seconds apart (also across two running
+copies and after a restart), over https, without
 following redirects or using a proxy. Reload the page to see the result. A recorded hash is never
 replaced. Change your answer under **DOJ setting**; it is kept in `.corroborate-settings.toml` in
-your home folder, not in the collection.
+your home folder, not in the collection. Two small files beside it, ending `.lock` and
+`.last-request`, keep requests apart.
 
-**What has been confirmed.** On 2026-12-29 one file in each set below was found on justice.gov.
+**What has been confirmed.** On 2026-12-29 one file in each set below except 11 was found on justice.gov.
 That shows the file's number is in that set. It does **not** show where any set begins or ends: the
 ranges are unconfirmed, so an address near the edge of a set may be wrong.
 

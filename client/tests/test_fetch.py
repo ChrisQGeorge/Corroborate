@@ -278,3 +278,67 @@ def test_another_page_cannot_give_the_answer(client, app):
     data = {"answer": "yes", "token": token}
     assert client.post("/doj", data=data, headers=other).status_code == 403
     assert app.state.fetcher.consent() is None
+
+
+def test_spacing_holds_across_running_copies_and_restarts(app, tmp_path, server):
+    """Two apps, or one started again, share the settings file and so the clock."""
+    settings = tmp_path / "settings.toml"
+    client = TestClient(app, base_url=OWN, headers={"origin": OWN})
+    other = create_app(app.state.root, PORT, settings)
+    other.state.fetcher.connect = plain
+    app.state.fetcher.gap = other.state.fetcher.gap = 0.5
+    post(client, "/doj", answer="yes")
+    first, second = add(app.state.root), add(app.state.root)
+    app.state.fetcher.request(first)
+    other.state.fetcher.request(second)
+    app.state.fetcher.wait()
+    other.state.fetcher.wait()
+    restarted = fetch.Fetcher(app.state.root, settings, plain, gap=0.5)
+    restarted.request(add(app.state.root))
+    restarted.wait()
+    times = [when for _, _, when in server.requests]
+    assert len(times) == 3
+    assert all(later - sooner >= 0.5 for sooner, later in zip(times, times[1:]))
+
+
+def test_no_request_if_the_clock_file_cannot_be_kept(client, app, tmp_path, lookups):
+    (tmp_path / "settings.toml.last-request").mkdir()
+    document_id = add(app.state.root)
+    assert "Nothing was requested" in fetched(client, document_id)
+    assert lookups == []
+
+
+CHUNKED = (
+    b"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nTransfer-Encoding: chunked\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("start", "drip", "every"),
+    [
+        (b"HTTP/1.1 200 ", b"O", 0.1),  # the status line
+        (b"HTTP/1.1 200 OK\r\n", b"X-h: 1\r\n", 0.1),  # headers
+        (CHUNKED + b"\r\n5", b";", 0.1),  # a chunk-size line
+        (CHUNKED + b"\r\n5\r\n%PDF-\r\n0\r\n", b"X-t: 1\r\n", 0.1),  # trailers
+        (CHUNKED + b"\r\n5\r\n%PDF-\r\n0\r\n", b"X-t: 1\r\n" * 1000, 0),  # a flood
+    ],
+)
+def test_the_time_limit_covers_the_whole_answer(monkeypatch, lookups, server, start, drip, every):
+    stop = time.monotonic() + 8
+
+    def handle(handler):
+        handler.wfile.write(start)
+        try:
+            while time.monotonic() < stop:
+                handler.wfile.write(drip)
+                time.sleep(every)
+        except OSError:
+            pass  # the app hung up
+        handler.close_connection = True
+
+    monkeypatch.setattr(Doj, "do_GET", handle)
+    monkeypatch.setattr(fetch, "TIME_LIMIT", 0.5)
+    began = time.monotonic()
+    with pytest.raises(fetch.Failed, match="too long"):
+        fetch.download_hash(333, plain)
+    assert time.monotonic() - began < 3
