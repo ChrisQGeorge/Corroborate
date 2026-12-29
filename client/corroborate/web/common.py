@@ -1,0 +1,31 @@
+"""Helpers the page routers share."""
+
+from pathlib import Path
+
+import jinja2
+from fastapi import HTTPException, Request
+from fastapi.responses import Response
+from fastapi.templating import Jinja2Templates
+
+from corroborate import store
+from corroborate.model import Archive
+
+_loader = jinja2.FileSystemLoader(Path(__file__).parent / "templates")
+templates = Jinja2Templates(env=jinja2.Environment(loader=_loader, autoescape=True))
+
+
+def render(request: Request, name: str, status: int = 200, **context) -> Response:
+    """A template, plus the form token and the paths that exist (for the menu)."""
+    context.update(token=request.app.state.token, routes=request.app.state.routes)
+    return templates.TemplateResponse(request, name, context, status_code=status)
+
+
+def load(request: Request) -> Archive:
+    # Read from disk every time, so hand edits show up on reload.
+    return store.load_archive(request.app.state.root)
+
+
+def get_or_404(records: dict, record_id: str):
+    if record_id not in records:
+        raise HTTPException(404, "Not found")
+    return records[record_id]

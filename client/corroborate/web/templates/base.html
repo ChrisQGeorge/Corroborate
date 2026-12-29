@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Corroborate{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <strong>Corroborate</strong>
+    <nav>
+      {% for path, label in [("/", "Inquiries"), ("/documents", "Documents"), ("/timeline", "Timeline"),
+                             ("/import", "Import"), ("/export.zip", "Export all")] %}
+        {% if path in routes %}<a href="{{ path }}">{{ label }}</a>{% endif %}
+      {% endfor %}
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
