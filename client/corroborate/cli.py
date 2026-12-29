@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
-from corroborate import store
+from corroborate import public_cli, store
 from corroborate.web.app import create_app
 
 DEFAULT_PORT = 8765
@@ -48,6 +48,9 @@ def _open_collection(folder: Path | None, sample: bool) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in public_cli.COMMANDS:
+        return public_cli.main(argv)
     description = "Connect documents and record why."
     parser = argparse.ArgumentParser(prog="corroborate", description=description)
     help_text = "collection folder (default: in your home folder)"

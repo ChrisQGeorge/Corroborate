@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_badge.html" import badge %}
+{% block content %}
+  <h1>{{ info.title or "Inquiries" }}</h1>
+  {% if info.licence %}<p class="muted">Licence: {{ info.licence }}</p>{% endif %}
+  {% if info.note %}<p class="note text">{{ info.note }}</p>{% endif %}
+  <ul>
+    {% for inquiry, label in listed %}
+      <li><a href="inquiries/{{ inquiry.id }}.html">{{ inquiry.title }}</a> {{ badge(label) }}</li>
+    {% else %}
+      <li class="muted">Nothing is published yet.</li>
+    {% endfor %}
+  </ul>
+  {% if documents %}
+    <h2>Documents</h2>
+    <ul>
+      {% for document in documents %}
+        <li><a href="documents/{{ document.id }}.html">{{ document.title }}</a>
+          <span class="muted">{{ document.source_id }}</span></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}
