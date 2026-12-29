@@ -1,6 +1,6 @@
 """The types every other module shares.
 
-Archive files and imported zips are untrusted, so the limits and patterns live here
+Collection files and imported zips are untrusted, so the limits and patterns live here
 and every record is checked the moment it is built. FORMAT.md describes the files.
 """
 
@@ -94,8 +94,8 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
-class ArchiveInfo(Strict):
-    """archive.toml"""
+class CollectionInfo(Strict):
+    """collection.toml"""
 
     format: int = FORMAT_VERSION
     title: Short = ""
@@ -185,14 +185,14 @@ Record = Document | Inquiry
 
 
 class LoadError(Strict):
-    file: str  # path inside the archive
+    file: str  # path inside the collection
     message: str
 
 
-class Archive(Strict):
-    """Everything read from one archive folder or zip. Bad files are listed, not loaded."""
+class Collection(Strict):
+    """Everything read from one collection folder or zip. Bad files are listed, not loaded."""
 
-    info: ArchiveInfo = Field(default_factory=ArchiveInfo)
+    info: CollectionInfo = Field(default_factory=CollectionInfo)
     documents: dict[str, Document] = Field(default_factory=dict)
     inquiries: dict[str, Inquiry] = Field(default_factory=dict)
     errors: list[LoadError] = Field(default_factory=list)
@@ -210,7 +210,7 @@ class State(Strict):
     gaps: list[str] = Field(default_factory=list)  # its own unanswered line ids
     hypotheses: list[str] = Field(default_factory=list)  # cited inquiries that have gaps
     withdrawn_basis: list[str] = Field(default_factory=list)  # cited inquiries withdrawn
-    missing_basis: list[str] = Field(default_factory=list)  # cited ids not in the archive
+    missing_basis: list[str] = Field(default_factory=list)  # cited ids not in the collection
 
     @property
     def label(self) -> Label:
