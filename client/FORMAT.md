@@ -78,3 +78,22 @@ Keys nested 32 or more deep are refused.
 When an imported record differs from the local one, ignoring `revision` and `updated`, the higher
 `revision` is shown as newer, and equal numbers as "both changed". This is only a hint. The
 differences are always shown, and nothing is replaced unless chosen.
+
+## Signatures
+
+`signatures/<inquiry id>/<SHA-256 of the file>.sig`: one signed statement per file, ASCII, LF.
+
+```
+corroborate-statement 1
+kind submit                      (or approve, send-back)
+inquiry inq-<16 hex>
+submission -                     (approve and send-back: SHA-256 of the submit statement's
+                                  lines before "signature")
+record documents/doc-<16 hex>.toml <SHA-256 of the file>
+record inquiries/inq-<16 hex>.toml <SHA-256 of the file>
+key <Ed25519 public key, 64 hex>
+signature <128 hex>
+```
+
+The signature covers every line before `signature`. `record` lines are sorted and list the inquiry and
+everything it cites at any depth. The values in brackets above are explanation, not part of the file.
