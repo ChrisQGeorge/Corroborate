@@ -70,6 +70,13 @@ def _web_url(text: str) -> str:
     return text
 
 
+def _sha256(text: str) -> str:
+    text = text.strip().lower()
+    if text and not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise ValueError("a SHA-256 is 64 hex characters")
+    return text
+
+
 def _timestamp(text: str) -> str:
     if text:
         datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
@@ -82,6 +89,7 @@ Long = Annotated[str, AfterValidator(_clean), Field(max_length=20_000)]
 PartialDate = Annotated[str, BeforeValidator(_date_text), AfterValidator(_partial_date)]
 Url = Annotated[str, AfterValidator(_web_url), Field(max_length=2_000)]
 Timestamp = Annotated[str, AfterValidator(_timestamp)]
+Sha256 = Annotated[str, AfterValidator(_sha256)]
 DocumentId = Annotated[str, Field(pattern=rf"^{DOCUMENT_ID}$")]
 InquiryId = Annotated[str, Field(pattern=rf"^{INQUIRY_ID}$")]
 TargetId = Annotated[str, Field(pattern=rf"^({DOCUMENT_ID}|{INQUIRY_ID})$")]
@@ -115,6 +123,14 @@ class Document(Strict):
     publisher: Short = ""
     date: PartialDate = ""
     notes: Long = ""
+    sha256: Sha256 = ""  # of the original file, which is not kept
+    sha256_date: PartialDate = ""  # the day it was taken
+
+    @model_validator(mode="after")
+    def _dated_hash(self):
+        if self.sha256_date and (not self.sha256 or len(self.sha256_date) != 10):
+            raise ValueError("sha256_date is a full YYYY-MM-DD, and needs a sha256")
+        return self
 
 
 class Exhibit(Strict):

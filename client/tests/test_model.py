@@ -32,6 +32,21 @@ def test_only_web_links(url):
         Document(id=DOC, title="t", url=url)
 
 
+def test_file_hash_and_its_date():
+    digest = "0123456789abcdef" * 4
+    doc = Document(id=DOC, title="t", sha256=digest.upper(), sha256_date="2026-01-31")
+    assert doc.sha256 == digest
+    assert Document(id=DOC, title="t", sha256=digest).sha256_date == ""
+    for bad in [
+        {"sha256": digest[:-1]},
+        {"sha256": "g" * 64},
+        {"sha256_date": "2026-01-31"},
+        {"sha256": digest, "sha256_date": "2026-01"},
+    ]:
+        with pytest.raises(ValidationError):
+            Document(id=DOC, title="t", **bad)
+
+
 def test_partial_dates():
     for good in ["2006", "2006-12", "2006-12-21"]:
         assert When(start=good).start == good
