@@ -132,5 +132,6 @@ def test_only_new_or_empty_folders_are_used(root, tmp_path):
     assert store.load_collection(root).info.title == "Test"
     (tmp_path / "full").mkdir()
     (tmp_path / "full" / "file").write_text("x", encoding="utf-8")
-    with pytest.raises(store.StoreError):
-        store.init_collection(tmp_path / "full")
+    for start in [store.init_collection, store.copy_sample]:
+        with pytest.raises(store.StoreError):
+            start(tmp_path / "full")
