@@ -1,4 +1,4 @@
-"""The archive folder: reading it, and writing it back safely.
+"""The collection folder: reading it, and writing it back safely.
 
 Anything in the folder may have been written by someone else. A file that cannot be
 trusted is listed as a problem and left alone; it never stops the others loading.
@@ -16,11 +16,11 @@ import tomli_w
 from pydantic import ValidationError
 
 from . import checks, model
-from .model import Archive, ArchiveInfo, Document, Inquiry, LoadError, Record
+from .model import Collection, CollectionInfo, Document, Inquiry, LoadError, Record
 
 SAMPLE = Path(__file__).parent / "sample"
 KINDS = {"documents": (model.DOCUMENT_ID, Document), "inquiries": (model.INQUIRY_ID, Inquiry)}
-MAX_RECORDS = model.MAX_FILES - 1  # archive.toml is the other file, as counted in a zip
+MAX_RECORDS = model.MAX_FILES - 1  # collection.toml is the other file, as counted in a zip
 
 # tomllib takes quadratic time on a very long dotted key (a.a.a.a...), so one that the
 # format could never use is refused first. A key can only start where this looks.
@@ -41,8 +41,8 @@ class CycleError(StoreError):
 
 
 def parse_record(
-    kind: Literal["archive", "documents", "inquiries"], data: bytes
-) -> ArchiveInfo | Record:
+    kind: Literal["collection", "documents", "inquiries"], data: bytes
+) -> CollectionInfo | Record:
     """Check one file's contents. Raises ValueError."""
     if len(data) > model.MAX_FILE_BYTES:
         raise ValueError("file is too large")
@@ -53,17 +53,17 @@ def parse_record(
         values = tomllib.loads(text)
     except RecursionError:
         raise ValueError("values are nested too deeply") from None
-    if kind != "archive":
+    if kind != "collection":
         return KINDS[kind][1].model_validate(values)
     version = values.get("format", model.FORMAT_VERSION)
     if isinstance(version, int) and version > model.FORMAT_VERSION:
         raise ValueError("made by a newer version of Corroborate; please update")
     if version != model.FORMAT_VERSION:
         raise ValueError("unknown format number")
-    return ArchiveInfo.model_validate(values)
+    return CollectionInfo.model_validate(values)
 
 
-def dump_record(record: ArchiveInfo | Record) -> bytes:
+def dump_record(record: CollectionInfo | Record) -> bytes:
     values = record.model_dump(exclude_none=True)
     return tomli_w.dumps(values, multiline_strings=True).encode("utf-8")
 
@@ -86,17 +86,18 @@ def _read(path: Path) -> bytes:
         return file.read(model.MAX_FILE_BYTES + 1)
 
 
-def load_archive(root: Path) -> Archive:
-    """Raises StoreError only if archive.toml is unusable; other bad files go in errors."""
+def load_collection(root: Path) -> Collection:
+    """Raises StoreError only if collection.toml is unusable; other bad files go in errors."""
     try:
-        archive = Archive(info=parse_record("archive", _read(root / "archive.toml")))
+        collection = Collection(info=parse_record("collection", _read(root / "collection.toml")))
     except (OSError, ValueError) as error:
-        raise StoreError(f"Cannot open this archive. archive.toml: {_reason(error)}") from None
+        message = f"Cannot open this collection. collection.toml: {_reason(error)}"
+        raise StoreError(message) from None
     count = total = 0
     for folder, (pattern, _) in KINDS.items():
         directory = root / folder
         if directory.is_symlink():
-            archive.errors.append(LoadError(file=folder, message="is a link, so it is ignored"))
+            collection.errors.append(LoadError(file=folder, message="is a link, so it is ignored"))
             continue
         for path in sorted(directory.glob("*.toml")):
             if path.is_symlink() or not path.is_file():
@@ -110,16 +111,16 @@ def load_archive(root: Path) -> Archive:
                 data = _read(path)
                 total += len(data)
                 if count > MAX_RECORDS or total > model.MAX_TOTAL_BYTES:
-                    message = "the archive is over its size limit; the rest was not loaded"
-                    archive.errors.append(LoadError(file=shown, message=message))
-                    return archive
+                    message = "the collection is over its size limit; the rest was not loaded"
+                    collection.errors.append(LoadError(file=shown, message=message))
+                    return collection
                 record = parse_record(folder, data)
                 if record.id != path.stem:
                     raise ValueError("the id inside does not match the file name")
-                getattr(archive, folder)[record.id] = record
+                getattr(collection, folder)[record.id] = record
             except (OSError, ValueError) as error:
-                archive.errors.append(LoadError(file=shown, message=_reason(error)))
-    return archive
+                collection.errors.append(LoadError(file=shown, message=_reason(error)))
+    return collection
 
 
 def record_path(root: Path, record_id: str) -> Path:
@@ -160,7 +161,7 @@ def write_record(root: Path, record: Record) -> None:
 
 def save_record(root: Path, record: Record) -> Record:
     """Save an edit, if nothing else changed the file first. Returns the saved copy."""
-    archive = load_archive(root)
+    collection = load_collection(root)
     path = record_path(root, record.id)
     on_disk = 0  # a record that has never been saved
     if path.exists() or path.is_symlink():
@@ -168,12 +169,12 @@ def save_record(root: Path, record: Record) -> Record:
             on_disk = parse_record(path.parent.name, _read(path)).revision
         except (OSError, ValueError):
             raise StaleError("The file on disk is damaged; it was not overwritten.") from None
-    elif len(archive.documents) + len(archive.inquiries) >= MAX_RECORDS:
-        raise StoreError("The archive is full.")
+    elif len(collection.documents) + len(collection.inquiries) >= MAX_RECORDS:
+        raise StoreError("The collection is full.")
     if record.revision != on_disk:
         raise StaleError("This changed since you opened it. Reload the page and try again.")
     if isinstance(record, Inquiry):
-        merged = {**archive.inquiries, record.id: record}
+        merged = {**collection.inquiries, record.id: record}
         cycle = checks.find_cycle(merged)
         if cycle:
             names = ", ".join(f"“{merged[i].title}”" for i in cycle)
@@ -184,19 +185,19 @@ def save_record(root: Path, record: Record) -> Record:
     return saved
 
 
-def init_archive(root: Path, title: str = "") -> None:
-    if (root / "archive.toml").exists():
+def init_collection(root: Path, title: str = "") -> None:
+    if (root / "collection.toml").exists():
         return
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise StoreError("That folder is not empty and is not a Corroborate archive.")
+        raise StoreError("That folder is not empty and is not a Corroborate collection.")
     for folder in KINDS:
         (root / folder).mkdir(parents=True, exist_ok=True)
-    _write(root / "archive.toml", dump_record(ArchiveInfo(title=title)))
+    _write(root / "collection.toml", dump_record(CollectionInfo(title=title)))
 
 
 def copy_sample(root: Path) -> None:
-    """Put the sample archive in a new or empty folder."""
+    """Put the sample collection in a new or empty folder."""
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise StoreError("The sample needs a new or empty folder.")
-    for source in [SAMPLE / "archive.toml", *SAMPLE.glob("*/*.toml")]:
+    for source in [SAMPLE / "collection.toml", *SAMPLE.glob("*/*.toml")]:
         _write(root / source.relative_to(SAMPLE), source.read_bytes())

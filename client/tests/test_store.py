@@ -13,7 +13,7 @@ TWO = "inq-2222222222222222"
 
 @pytest.fixture
 def root(tmp_path):
-    store.init_archive(tmp_path / "a", "Test")
+    store.init_collection(tmp_path / "a", "Test")
     return tmp_path / "a"
 
 
@@ -30,9 +30,9 @@ def test_saved_records_load_back_unchanged(root):
             lines=[Line(id="ln-00000000", question="q", exhibits=["A"])],
         ),
     )
-    archive = store.load_archive(root)
-    assert (archive.documents[DOC], archive.inquiries[ONE]) == (saved, inquiry)
-    assert saved.revision == 1 and saved.updated and not archive.errors
+    collection = store.load_collection(root)
+    assert (collection.documents[DOC], collection.inquiries[ONE]) == (saved, inquiry)
+    assert saved.revision == 1 and saved.updated and not collection.errors
     assert store.save_record(root, saved).revision == 2
     assert not list(root.rglob("*.tmp"))
 
@@ -43,7 +43,7 @@ def test_stale_save_is_refused(root):
     for stale in [old, Document(id=DOC, title="new")]:
         with pytest.raises(store.StaleError):
             store.save_record(root, stale)
-    assert store.load_archive(root).documents[DOC].title == "second"
+    assert store.load_collection(root).documents[DOC].title == "second"
 
 
 def test_broken_files_are_listed_and_never_overwritten(root):
@@ -59,9 +59,9 @@ def test_broken_files_are_listed_and_never_overwritten(root):
     for name, data in bad.items():
         (root / name).write_bytes(data)
     (root / "documents" / "notes.txt").write_text("ignored")
-    archive = store.load_archive(root)
-    assert sorted(e.file for e in archive.errors) == sorted(bad)
-    assert not archive.documents and not archive.inquiries
+    collection = store.load_collection(root)
+    assert sorted(e.file for e in collection.errors) == sorted(bad)
+    assert not collection.documents and not collection.inquiries
     with pytest.raises(store.StaleError):
         store.save_record(root, Document(id=DOC, title="t"))
     assert (root / f"documents/{DOC}.toml").read_bytes() == bad[f"documents/{DOC}.toml"]
@@ -86,7 +86,7 @@ def test_links_are_not_followed(root, tmp_path):
     outside = tmp_path / "outside.toml"
     outside.write_text(f'id = "{DOC}"\ntitle = "t"')
     (root / "documents" / f"{DOC}.toml").symlink_to(outside)
-    assert not store.load_archive(root).documents
+    assert not store.load_collection(root).documents
     with pytest.raises(store.StaleError):
         store.save_record(root, Document(id=DOC, title="new"))
     (root / "inquiries").rmdir()
@@ -97,7 +97,7 @@ def test_links_are_not_followed(root, tmp_path):
 
 
 def test_ids_are_checked_before_they_become_paths(root):
-    for bad in ["../x", DOC + "/..", DOC + "\n", "archive"]:
+    for bad in ["../x", DOC + "/..", DOC + "\n", "collection"]:
         with pytest.raises(ValueError):
             store.record_path(root, bad)
 
@@ -110,7 +110,7 @@ def test_circular_citation_is_refused(root):
     one.exhibits = [Exhibit(letter="A", target=TWO)]
     with pytest.raises(store.CycleError, match="one"):
         store.save_record(root, one)
-    assert not store.load_archive(root).inquiries[ONE].exhibits
+    assert not store.load_collection(root).inquiries[ONE].exhibits
 
 
 def test_records_that_could_not_be_reloaded_are_not_written(root):
@@ -121,17 +121,17 @@ def test_records_that_could_not_be_reloaded_are_not_written(root):
 
 
 @pytest.mark.parametrize("info", ["format = 2\nnew_key = 1", "format = 0", "bad ="])
-def test_unusable_archive_file(root, info):
-    (root / "archive.toml").write_text(info)
-    with pytest.raises(store.StoreError, match="archive.toml"):
-        store.load_archive(root)
+def test_unusable_collection_file(root, info):
+    (root / "collection.toml").write_text(info)
+    with pytest.raises(store.StoreError, match="collection.toml"):
+        store.load_collection(root)
 
 
 def test_only_new_or_empty_folders_are_used(root, tmp_path):
-    store.init_archive(root, "other")
-    assert store.load_archive(root).info.title == "Test"
+    store.init_collection(root, "other")
+    assert store.load_collection(root).info.title == "Test"
     (tmp_path / "full").mkdir()
     (tmp_path / "full" / "file").write_text("x")
-    for start in [store.init_archive, store.copy_sample]:
+    for start in [store.init_collection, store.copy_sample]:
         with pytest.raises(store.StoreError):
             start(tmp_path / "full")

@@ -1,9 +1,9 @@
-# Archive format 1
+# Collection format 1
 
-An archive is a folder of small TOML files. It can be edited by hand and compared in git.
+A collection is a folder of small TOML files. It can be edited by hand and compared in git.
 
 ```
-archive.toml
+collection.toml
 documents/doc-<16 hex digits>.toml
 inquiries/inq-<16 hex digits>.toml
 ```
@@ -12,12 +12,12 @@ Files are UTF-8 text. The file name must equal the `id` inside. Ids are random, 
 working apart do not choose the same one; line and comment ids are `ln-` or `cm-` and 8 hex digits.
 Digits are lower case.
 
-## archive.toml
+## collection.toml
 
 | Field | Meaning |
 |---|---|
 | `format` | `1`. A higher number is refused: it was made by a newer version. |
-| `title`, `licence`, `note` | Text about the whole archive. |
+| `title`, `licence`, `note` | Text about the whole collection. |
 
 ## Document: a pointer to a source
 
@@ -30,6 +30,8 @@ The source file itself is never stored or fetched.
 | `source_id`, `publisher` | For example a document number, and who released it. |
 | `date` | `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. |
 | `notes` | Free text. |
+| `sha256` | Optional SHA-256 of the original file: 64 hex characters, stored in lower case. |
+| `sha256_date` | The day it was taken, `YYYY-MM-DD`. Not allowed without `sha256`. |
 | `revision`, `updated` | Set by the app on each save. |
 
 ## Inquiry: a question, its evidence and the answer
@@ -55,7 +57,7 @@ each other in a circle.
 
 ## Limits
 
-One file: 1,000,000 bytes. One archive: 2,000 files and 50,000,000 bytes. One inquiry: 100
+One file: 1,000,000 bytes. One collection: 2,000 files and 50,000,000 bytes. One inquiry: 100
 exhibits, 500 lines, 1,000 comments. Short fields: 500 characters, on one line. Long fields:
 20,000 characters. Web addresses: 2,000 characters. Keys nested 32 or more deep are refused.
 
