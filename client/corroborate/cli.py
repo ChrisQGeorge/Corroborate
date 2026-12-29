@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
-from corroborate import public_cli, store
+from corroborate import launch, public_cli, store
 from corroborate.model import printable
 from corroborate.web.app import create_app
 
@@ -50,6 +50,10 @@ def _open_collection(folder: Path | None, sample: bool) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    # An installed copy runs the newest installed version in a child process.
+    code = launch.run(argv, restartable=not argv or argv[0] not in public_cli.COMMANDS)
+    if code is not None:
+        return code
     if argv and argv[0] in public_cli.COMMANDS:
         return public_cli.main(argv)
     description = "Connect documents and record why."
@@ -85,6 +89,12 @@ def main(argv: list[str] | None = None) -> int:
 
     app = create_app(root, port, Path.home() / SETTINGS)
     config = uvicorn.Config(app, access_log=False, log_level="warning", ws="none")
+    server = uvicorn.Server(config)
+    # The update page stops the server so that the launcher can start the new version.
+    app.state.restart = False
+    # The example has nothing of the user's to copy.
+    app.state.back_up = not (args.sample and args.collection is None)
+    app.state.stop = lambda: setattr(server, "should_exit", True)
     with contextlib.suppress(KeyboardInterrupt):
-        uvicorn.Server(config).run(sockets=[sock])
-    return 0
+        server.run(sockets=[sock])
+    return launch.hand_off(port) if app.state.restart else 0
