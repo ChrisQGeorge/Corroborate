@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from corroborate import store
-from corroborate.model import Exhibit, Inquiry, Line, When, new_id
+from corroborate.model import Document, Exhibit, Inquiry, Line, When, new_id
 from corroborate.web.app import create_app
 
 PORT = 8765
@@ -23,6 +23,10 @@ def root(tmp_path):
 @pytest.fixture
 def client(root):
     return make_client(root)
+
+
+def add_document(root, title="Flight log"):
+    return store.save_record(root, Document(id=new_id("doc"), title=title))
 
 
 def add_inquiry(root, title, cites=(), answer="Yes", start="", **fields):
@@ -59,3 +63,17 @@ def test_timeline_lists_dated_inquiries_in_order_with_state(client, root):
 
 def test_empty_timeline_says_so(client):
     assert "No inquiry has a date yet." in client.get("/timeline").text
+
+
+def test_download_as_markdown(client, root):
+    document = add_document(root)
+    base = add_inquiry(root, "Base", cites=[document])
+    top = add_inquiry(root, "Top", cites=[base])
+    markdown = client.get(f"/inquiries/{top.id}/export.md")
+    assert markdown.text.startswith("# Top")
+    assert markdown.headers["content-disposition"] == f'attachment; filename="top-{top.id}.md"'
+
+
+@pytest.mark.parametrize("name", ["export.md"])
+def test_download_of_an_unknown_inquiry_is_404(client, name):
+    assert client.get(f"/inquiries/inq-0000000000000000/{name}").status_code == 404
