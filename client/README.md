@@ -259,6 +259,8 @@ The libraries the app uses keep their own licences:
 | Licence | Libraries |
 |---|---|
 | MIT | annotated-doc, annotated-types, fastapi, h11, pydantic, pydantic-core, tomli-w, typing-inspection, anyio |
-| BSD-3-Clause | click, idna, Jinja2, MarkupSafe, starlette, uvicorn, colorama (Windows only) |
-| Apache-2.0 | opentelemetry-api, python-multipart |
+| BSD-3-Clause | click, idna, Jinja2, MarkupSafe, pycparser, starlette, uvicorn, colorama (Windows only) |
+| Apache-2.0 | bcrypt, opentelemetry-api, python-multipart |
+| Apache-2.0 or BSD-3-Clause | cryptography |
+| MIT-0 | cffi |
 | PSF-2.0 | typing-extensions |
