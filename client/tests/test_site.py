@@ -1,4 +1,5 @@
 import io
+import os
 import posixpath
 import zipfile
 from html.parser import HTMLParser
@@ -111,7 +112,8 @@ def test_default_build_shows_nothing_unreviewed(root, out, trust):
     for leak in ("Secret", "Unreviewed", inquiry.id, document.id, HOSTILE):
         assert leak not in text
     assert "Nothing is published yet." in text
-    assert (out / "index.html").stat().st_mode & 0o777 == 0o644
+    if os.name != "nt":  # Windows has no such permissions
+        assert (out / "index.html").stat().st_mode & 0o777 == 0o644
 
 
 def everything(out):
