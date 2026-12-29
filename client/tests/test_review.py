@@ -437,3 +437,12 @@ def test_sign_shows_what_it_signs_and_asks_for_no_passphrase_without_a_key(world
     where = ["--collection", str(world.root)]
     assert cli.main(["sign", "submit", world.base.id, *where, *missing]) == 1
     assert "corroborate keygen" in capsys.readouterr().err
+
+
+def test_signing_an_edited_copy_says_how_to_get_back(world):
+    with pytest.raises(store.StoreError, match="yet.$"):
+        world.sign("ann", "send-back", world.base)
+    world.sign("author", "submit", world.base)
+    edited = world.edit(world.base, note="A gap line added first.")
+    with pytest.raises(store.StoreError, match="Replace my copy"):
+        world.sign("ann", "send-back", edited)
