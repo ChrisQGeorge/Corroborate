@@ -3,6 +3,7 @@ import hashlib, io, os, sqlite3, tempfile, threading, time, unittest, zlib
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import indexer as ix
 
@@ -108,6 +109,68 @@ class IndexerTest(unittest.TestCase):
         sent = self.server.seen[0][2]
         self.assertEqual((sent["User-Agent"], sent["Cookie"]), (ix.USER_AGENT, ix.COOKIE))
         self.assertEqual(self.rows()[1], (8409, "hashed", hashlib.sha256(pdf(3)).hexdigest()))
+
+    def run_sets(self, ranges, *priority):
+        """Run until the queue is empty, with data sets small enough to finish."""
+        with mock.patch.dict(ix.RANGES, ranges, clear=True):
+            self.run_indexer(*priority)
+
+    def test_a_break_of_several_numbers_is_walked(self):
+        self.serve(100, pdf(2))
+        self.serve(106, pdf(2))
+        self.run_sets({1: (100, 108)})
+        self.assertEqual(self.numbers(), [100, 102, 103, 104, 105, 106, 108])
+
+    def test_unknown_page_count_asks_the_next_number(self):
+        self.serve(100, b"%PDF-unknown")
+        self.serve(101, pdf(2))
+        self.run_sets({1: (100, 103)})
+        self.assertEqual(self.numbers(), [100, 101, 103])
+        self.assertEqual(self.rows("next_number, note")[:2],
+                         [(None, "page count unknown"), (103, None)])
+
+    def test_nothing_steps_past_the_end_of_a_set(self):
+        self.serve(200, pdf(9))
+        self.run_sets({1: (100, 102), 2: (200, 204)})
+        self.assertEqual(self.numbers(), [100, 101, 102, 200])
+
+    def test_old_database_is_continued_and_a_second_run_adds_nothing(self):
+        indexer = self.open()
+        with indexer.db:  # as the earlier version left it: chains ended, numbers done
+            for number, status, after in ((100, "hashed", 102), (102, "missing", None),
+                                          (200, "hashed", None)):
+                row = dict.fromkeys(ix.COLUMNS) | {"number": number, "status": status,
+                                                   "next_number": after}
+                indexer.db.execute(f"INSERT INTO results VALUES ({','.join('?' * len(row))})",
+                                   list(row.values()))
+                indexer.db.execute("INSERT INTO queue VALUES (?,?,0,'done')", (number, 1))
+        indexer.close()
+        ranges = {1: (100, 104), 2: (200, 202)}
+        self.run_sets(ranges)
+        self.assertEqual(sorted(self.numbers()), [103, 104, 201, 202])
+        self.run_sets(ranges)
+        self.assertEqual((len(self.numbers()), len(self.rows())), (4, 7))
+
+    def test_priority_number_in_the_middle_of_a_file(self):
+        self.serve(100, pdf(4))
+        self.serve(104, pdf(1))
+        self.run_sets({1: (100, 105)}, 102)
+        self.assertEqual(self.numbers(), [102, 100, 103, 104, 105])
+
+    def test_a_failed_number_carries_its_chain_on_when_retried(self):
+        self.serve(100, b"%PDF-half", Content_Length="20")
+        self.serve(100, pdf(2))
+        self.run_sets({1: (100, 102)})
+        self.assertEqual(self.numbers(), [100])
+        self.run_sets({1: (100, 102)})
+        self.assertEqual(self.numbers(), [100, 100, 102])
+
+    def test_large_file_is_counted_and_unpacking_is_still_limited(self):
+        self.serve(100, pdf(2) + b"%" * (33 * 1024 * 1024) + TRAILER)
+        self.run_indexer(100, limit=1)
+        self.assertEqual(self.rows("next_number"), [(102,)])
+        with mock.patch.object(ix, "UNPACK_CAP", 50):
+            self.assertIsNone(ix.count_pages(pdf(2, packed=True)))
 
     def test_interrupted_run_resumes(self):
         def interrupt(seconds):
@@ -228,6 +291,9 @@ class IndexerTest(unittest.TestCase):
         indexer.close()
         self.run_indexer(101, limit=1)
         self.assertEqual([r[:2] for r in self.rows()], [(101, "failed")])
+        indexer = self.open()  # the chain carries on past the skipped file
+        self.assertIn((101,), indexer.db.execute("SELECT number FROM queue").fetchall())
+        indexer.close()
 
     def test_wall_clock_step_does_not_shorten_the_gap(self):
         now = [0.0]

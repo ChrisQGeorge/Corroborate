@@ -1,5 +1,5 @@
 """Record the SHA-256 of DOJ disclosure PDFs without keeping the files."""
-import argparse, csv, email.utils, hashlib, http.client, os, re, sqlite3, sys, time, zlib
+import argparse, csv, email.utils, hashlib, http.client, io, os, re, sqlite3, sys, time, zlib
 import urllib.error, urllib.request
 
 BASE = "https://www.justice.gov"  # only tests replace it, from code
@@ -7,7 +7,7 @@ DELAY = 10  # seconds between requests (robots.txt Crawl-delay)
 BACKOFF = (60, 300)  # waits after 429/5xx; the next refusal stops the run
 MAX_RETRY_AFTER = 900  # a longer wait is never slept through
 HOLD = 6 * 3600  # no requests for this long after giving up
-PAGE_CAP = 32 * 1024 * 1024  # larger files are hashed but their pages are not counted
+UNPACK_CAP = 64 * 1024 * 1024  # most unpacked object data: a crafted file unpacks without end
 USER_AGENT = "corroborate-indexer/0.1"
 COOKIE = "justiceGovAgeVerified=true"  # what the age page's "Yes" button sets
 
@@ -22,6 +22,7 @@ NOT_PRIORITY = 1 << 30
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS results ({", ".join(COLUMNS)});
 CREATE TABLE IF NOT EXISTS queue (number INTEGER PRIMARY KEY, rank, set_size, state);
+CREATE INDEX IF NOT EXISTS queue_order ON queue (state, rank, set_size, number);
 CREATE TABLE IF NOT EXISTS last_request (id INTEGER PRIMARY KEY, at REAL);
 CREATE TABLE IF NOT EXISTS hold (id INTEGER PRIMARY KEY, until REAL);
 """
@@ -43,7 +44,7 @@ def data_set(number):
 
 def read_objects(pdf):
     """The last definition of each object, and the number of the document's root object."""
-    objects, outside, room, pos = {}, [], PAGE_CAP, 0
+    objects, outside, room, pos = {}, [], UNPACK_CAP, 0
     streams = [m.span() for m in re.finditer(rb"(?<!end)stream\r?\n", pdf)]
     for start, data in [*streams, (len(pdf), None)]:
         if start < pos:
@@ -127,12 +128,28 @@ class Indexer:
         row = (number, rank, RANGES[s][1] - RANGES[s][0] if s else 0, "pending")
         self.db.execute("INSERT OR IGNORE INTO queue VALUES (?,?,?,?)", row)
 
+    def follow(self, number, next_number=None):
+        """Queue what comes after a number, never past the end of its data set."""
+        s, after = data_set(number), next_number or number + 1
+        if s and after <= RANGES[s][1]:
+            self.queue(after)
+
+    def resume(self):
+        """Carry on every chain that has no page count to go by. Safe to repeat."""
+        ended = self.db.execute(
+            "SELECT number FROM results WHERE rowid IN (SELECT MAX(rowid) FROM results "
+            "GROUP BY number) AND (status='missing' OR status='hashed' AND next_number IS NULL) "
+            "UNION SELECT number FROM queue WHERE state='skipped'")
+        for number, in ended:
+            self.follow(number)
+
     def run(self, priority=(), limit=None, recheck=False):
         self.requests, self.limit = 0, limit
         with self.db:
             self.db.execute("UPDATE queue SET state='pending' WHERE state='failed'")
             for first, _ in RANGES.values():
                 self.queue(first)
+            self.resume()
             for rank, number in enumerate(priority):
                 self.queue(number, rank)
                 self.db.execute("UPDATE queue SET rank=?, state=CASE WHEN ? THEN 'pending' "
@@ -212,7 +229,7 @@ class Indexer:
                     self.stamp()  # the next gap starts when this request ends
 
     def read(self, number, response):
-        digest, size, kept = hashlib.sha256(), 0, bytearray()
+        digest, size, kept = hashlib.sha256(), 0, io.BytesIO()
         kind = response.headers.get("Content-Type", "").lower()
         chunk = response.read(65536)
         if "html" in kind or chunk and not chunk.startswith(b"%PDF-"):
@@ -220,18 +237,17 @@ class Indexer:
         while chunk:
             digest.update(chunk)
             size += len(chunk)
-            if size <= PAGE_CAP:
-                kept += chunk
+            kept.write(chunk)
             chunk = response.read(65536)
         if response.status != 200 or response.headers["Content-Encoding"] not in (None, "identity"):
             return {"status": "failed", "note": "unexpected status or encoding"}
         if not size or not response.chunked and str(size) != response.headers["Content-Length"]:
             return {"status": "failed", "note": "empty, truncated or length unknown"}
-        pages = count_pages(bytes(kept)) if size <= PAGE_CAP else None
+        pages = count_pages(kept.getvalue())  # getvalue does not copy the file
         return {"status": "hashed", "sha256": digest.hexdigest(), "size": size,
                 "etag": response.headers["ETag"], "last_modified": response.headers["Last-Modified"],
                 "next_number": number + pages if pages else None,
-                "note": None if pages else "next file not resolved: page count unknown"}
+                "note": None if pages else "page count unknown"}
 
     def save(self, result):
         result["checked"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
@@ -240,8 +256,8 @@ class Indexer:
                             [result[c] for c in COLUMNS])
             self.db.execute("UPDATE queue SET state=? WHERE number=?",
                             ("failed" if result["status"] == "failed" else "done", result["number"]))
-            if result["next_number"]:
-                self.queue(result["next_number"])
+            if result["status"] in ("hashed", "missing"):
+                self.follow(result["number"], result["next_number"])
 
 
 def export(path, out):
