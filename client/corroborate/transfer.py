@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 from . import checks, model, store
-from .model import Collection
+from .model import Change, Collection, ImportPlan, Inquiry, Record
 
 # The only names a zip may hold. They allow no "..", absolute path, backslash, drive
 # letter or upper case, so no two of them can land on the same file on any system.
@@ -23,6 +23,10 @@ _METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 
 class ImportRefused(store.StoreError):
     """The zip, or what importing it would do, is not acceptable. Nothing was written."""
+
+
+class PlanChanged(ImportRefused):
+    """The collection is no longer what the preview was made from."""
 
 
 def export_zip(root: Path, inquiry_id: str | None = None) -> bytes:
@@ -106,3 +110,132 @@ def read_zip(data: bytes) -> Collection:
         else:
             getattr(collection, folder)[record.id] = record
     return collection
+
+
+def _content(record: Record) -> dict:
+    return record.model_dump(exclude={"revision", "updated"})
+
+
+def describe(record: Record, titles: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """A record as readable parts: key -> (name shown, text). Ids match the parts up."""
+    skip = {"id", "revision", "updated", "when", "exhibits", "lines", "comments"}
+    values = record.model_dump(exclude=skip)
+    parts = {
+        name: (name.replace("_", " ").capitalize(), str(value))
+        for name, value in values.items()
+        if value not in ("", False)
+    }
+    if not isinstance(record, Inquiry):
+        return parts
+    if record.when:
+        parts["when"] = ("When", record.when.text)
+    for exhibit in record.exhibits:
+        text = f"{titles.get(exhibit.target, exhibit.target)}\n{exhibit.part}".strip()
+        parts[exhibit.letter] = (f"Exhibit {exhibit.letter}", text)
+    numbers = {}
+    for number, line in enumerate(record.lines, 1):
+        numbers[line.id] = f"line {number}"
+        used = ", ".join(line.exhibits) or "none"
+        text = f"{line.question}\nAnswer: {line.answer or '(open gap)'}\nExhibits: {used}"
+        parts[line.id] = (f"Line {number}", text)
+    for comment in record.comments:
+        about = numbers.get(comment.line, "the inquiry")
+        parts[comment.id] = (f"Comment on {about} {comment.by}".strip(), comment.text)
+    return parts
+
+
+def _order(local: Record, incoming: Record) -> tuple[list[str], list[str]]:
+    """The lines both sides have, in each side's order."""
+    if not isinstance(local, Inquiry):
+        return [], []
+    mine, theirs = [line.id for line in local.lines], [line.id for line in incoming.lines]
+    return [i for i in mine if i in theirs], [i for i in theirs if i in mine]
+
+
+def _change(local: Record, incoming: Record, titles: dict[str, str]) -> Change:
+    before, after = describe(local, titles), describe(incoming, titles)
+    fields = []
+    for key in {**before, **after}:
+        name, old = before.get(key, ("", ""))
+        new_name, new = after.get(key, ("", ""))
+        if old != new:
+            fields.append((new_name or name, old, new))
+    mine, theirs = _order(local, incoming)
+    if mine != theirs:
+        fields.append(("Order of the lines", "as you have it", "reordered"))
+    relation = "both changed"
+    if incoming.revision != local.revision:
+        relation = "newer" if incoming.revision > local.revision else "older"
+    return Change(
+        id=local.id,
+        title=incoming.title,
+        local_revision=local.revision,
+        incoming_revision=incoming.revision,
+        relation=relation,
+        fields=fields,
+    )
+
+
+def titles_of(*collections: Collection) -> dict[str, str]:
+    return {i: record.title for c in collections for i, record in c.records.items()}
+
+
+def plan_import(local: Collection, incoming: Collection) -> ImportPlan:
+    """What an import would add, leave alone, or replace if asked."""
+    plan = ImportPlan()
+    existing, titles = local.records, titles_of(incoming, local)
+    for record_id, record in incoming.records.items():
+        if record_id not in existing:
+            plan.new.append(record_id)
+        elif _content(record) == _content(existing[record_id]):
+            plan.same.append(record_id)
+        else:
+            plan.changed.append(_change(existing[record_id], record, titles))
+    info = local.info
+    blank = not (existing or local.errors or info.title or info.licence or info.note)
+    plan.take_info = blank and incoming.info != info
+    return plan
+
+
+def _check_writes(root: Path, local: Collection, writes: list[Record]) -> None:
+    """Everything that could stop a write part way is looked for before the first one."""
+    merged = local.records
+    for record in writes:
+        path = store.record_path(root, record.id)
+        if path.parent.is_symlink():
+            raise ImportRefused(f"{path.parent.name} is a link; nothing was imported.")
+        if record.id not in merged and (path.exists() or path.is_symlink()):
+            raise ImportRefused(f"{path.name} exists here but is damaged; nothing was imported.")
+        try:
+            store.parse_record(path.parent.name, store.dump_record(record))
+        except ValueError:
+            raise ImportRefused(f"{path.name} cannot be saved; nothing was imported.") from None
+        merged[record.id] = record
+    sizes = [len(store.dump_record(record)) for record in merged.values()]
+    if len(sizes) > store.MAX_RECORDS or sum(sizes) > model.MAX_TOTAL_BYTES:
+        raise ImportRefused("The collection would be over its size limit; nothing was imported.")
+    after = {i: r for i, r in merged.items() if isinstance(r, Inquiry)}
+    if circle := checks.new_circle(local.inquiries, after):
+        citing, cited = (after[i].title for i in circle)
+        raise store.CycleError(f"Not imported: “{citing}” and “{cited}” would cite each other.")
+
+
+def apply_import(
+    root: Path, incoming: Collection, plan: ImportPlan, replace: set[str]
+) -> list[str]:
+    """Write the new records and the changed ones named in replace. Returns the ids written.
+
+    plan is what the user was shown; if the collection no longer matches it, nothing happens.
+    """
+    with store.locked(root):
+        local = store.load_collection(root)
+        if plan_import(local, incoming) != plan:
+            raise PlanChanged("The collection changed since the preview; nothing was imported.")
+        chosen = [change.id for change in plan.changed if change.id in replace]
+        writes = [incoming.records[record_id] for record_id in [*plan.new, *chosen]]
+        _check_writes(root, local, writes)
+        for record in writes:
+            store.write_record(root, record)  # keeps the sender's revision
+        if plan.take_info:
+            store.write_info(root, incoming.info)
+    return [record.id for record in writes]

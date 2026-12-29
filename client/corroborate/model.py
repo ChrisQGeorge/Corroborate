@@ -289,6 +289,24 @@ class TimelineEntry(Strict):
     label: Label
 
 
+class Change(Strict):
+    """A record that exists on both sides with different content."""
+
+    id: str
+    title: str
+    local_revision: int
+    incoming_revision: int
+    relation: Literal["newer", "older", "both changed"]  # incoming compared with local
+    fields: list[tuple[str, str, str]]  # what differs: (name, the local text, the incoming text)
+
+
+class ImportPlan(Strict):
+    new: list[str] = Field(default_factory=list)  # ids
+    same: list[str] = Field(default_factory=list)
+    changed: list[Change] = Field(default_factory=list)
+    take_info: bool = False  # the local collection is empty, so it takes the zip's title and notes
+
+
 def new_id(kind: Literal["doc", "inq", "ln", "cm"]) -> str:
     return f"{kind}-{secrets.token_hex(8 if kind in ('doc', 'inq') else 4)}"
 
