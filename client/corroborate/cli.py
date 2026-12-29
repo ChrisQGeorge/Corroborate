@@ -15,6 +15,7 @@ from corroborate import store
 from corroborate.web.app import create_app
 
 DEFAULT_PORT = 8765
+SETTINGS = ".corroborate-settings.toml"  # in the home folder, outside any collection
 
 
 def _listen(port: int | None) -> socket.socket:
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
 
-    app = create_app(root, port)
+    app = create_app(root, port, Path.home() / SETTINGS)
     config = uvicorn.Config(app, access_log=False, log_level="warning", ws="none")
     with contextlib.suppress(KeyboardInterrupt):
         uvicorn.Server(config).run(sockets=[sock])

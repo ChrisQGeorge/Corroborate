@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from starlette.datastructures import FormData, UploadFile
 
-from corroborate import checks, store
+from corroborate import checks, doj, fetch, store
 from corroborate.model import MAX_ZIP_BYTES, Document, by_title, new_id
 from corroborate.web.common import chosen_file, get_or_404, load, render
 
@@ -57,7 +57,15 @@ def _hash_and_date(
         values["sha256_date"] = today
 
 
-def _fields(form: FormData, old_hash: str = "", old_date: str = "") -> dict[str, str]:
+def _fill_link(values: dict[str, str], old_source_id: str) -> None:
+    """Offer the DOJ address. A link the user typed is never replaced."""
+    # An address filled in for the old number is ours, so it follows a corrected number.
+    if values["url"] in ("", doj.link(old_source_id)):
+        values["url"] = doj.link(values["source_id"])
+
+
+def _fields(form: FormData, old: Document | None = None) -> dict[str, str]:
+    old_hash, old_date = (old.sha256, old.sha256_date) if old else ("", "")
     values = {name: str(form.get(name, "")).strip() for name in FIELDS}
     values["sha256"] = values["sha256"].lower()
     upload = chosen_file(form)
@@ -69,6 +77,7 @@ def _fields(form: FormData, old_hash: str = "", old_date: str = "") -> dict[str,
             "This file differs from the one that was cited, so nothing was saved. "
             "To record this file instead, also tick “Replace the recorded hash”.",
         )
+    _fill_link(values, old.source_id if old else "")
     return values
 
 
@@ -86,6 +95,11 @@ def _page(request: Request, document_id: str, result: str = ""):
         version=store.version_of(document),
         citing=citing,
         result=result,
+        wants_hash=fetch.wants_hash(collection, document),
+        consent=request.app.state.fetcher.consent(),
+        fetch_status=request.app.state.fetcher.status.get(document_id, ""),
+        doj_note=doj.note(document.source_id),
+        doj_link=doj.link(document.source_id),
     )
 
 
@@ -99,6 +113,7 @@ def list_documents(request: Request):
 async def create(request: Request):
     document = Document(id=new_id("doc"), **_fields(await request.form()))
     store.save_record(request.app.state.root, document)
+    request.app.state.fetcher.request(document.id)
     return RedirectResponse(f"/documents/{document.id}", 303)
 
 
@@ -112,9 +127,10 @@ async def update(request: Request, document_id: str):
     old = get_or_404(load(request).documents, document_id)
     form = await request.form()
     # Built new, not assigned field by field: the hash and its date are checked together.
-    fields = _fields(form, old.sha256, old.sha256_date)
+    fields = _fields(form, old)
     document = Document(id=old.id, revision=old.revision, **fields)
     store.save_record(request.app.state.root, document, form.get("version", ""))
+    request.app.state.fetcher.request(document.id)
     return RedirectResponse(f"/documents/{document.id}", 303)
 
 

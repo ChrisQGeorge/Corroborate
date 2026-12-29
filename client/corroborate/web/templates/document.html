@@ -14,6 +14,22 @@
       <dd>{{ document.sha256 }}
         {% if document.sha256_date %}<span class="muted">taken {{ document.sha256_date }}</span>{% endif %}</dd>{% endif %}
   </dl>
+  {% if doj_note %}
+    <p class="note">{{ doj_note }}
+      {% if doj_link and not document.url %}Saving the document fills in the link.{% endif %}</p>
+  {% endif %}
+
+  {% if fetch_status %}<p class="note">{{ fetch_status }} Reload the page to see changes.</p>{% endif %}
+  {% if wants_hash %}
+    {% if consent == false %}
+      <p class="muted">Getting hashes from DOJ is off. <a href="/doj">Change</a></p>
+    {% else %}
+      <form method="post" action="/documents/{{ document.id }}/fetch">
+        {% include "_token.html" %}
+        <button>Get the SHA-256 from justice.gov</button>
+      </form>
+    {% endif %}
+  {% endif %}
 
   {% if document.sha256 %}
     <h2>Check a file</h2>

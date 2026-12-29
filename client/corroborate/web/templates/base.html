@@ -15,9 +15,11 @@
       <a href="/timeline">Timeline</a>
       <a href="/import">Import</a>
       <a href="/export.zip">Export all</a>
+      <a href="/doj">DOJ setting</a>
     </nav>
   </header>
   <main>
+    {% if ask_doj %}{% include "_doj_ask.html" %}{% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

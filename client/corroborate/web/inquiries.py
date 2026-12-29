@@ -167,8 +167,12 @@ async def change(request: Request, inquiry_id: str):
     if action == "delete-inquiry":
         store.delete_record(request.app.state.root, inquiry.id, version)
         return RedirectResponse("/", 303)
+    cited = {exhibit.target for exhibit in inquiry.exhibits}
     _apply_existing(inquiry, form)
     _add_new(inquiry, form)
     anchor = _act(inquiry, action, key)
     store.save_record(request.app.state.root, inquiry, version)  # refuses circles and stale pages
+    # Only for what this save newly cites, so that saving again does not ask DOJ again.
+    for target in sorted({exhibit.target for exhibit in inquiry.exhibits} - cited):
+        request.app.state.fetcher.request(target)
     return RedirectResponse(f"/inquiries/{inquiry.id}/edit" + (f"#{anchor}" if anchor else ""), 303)

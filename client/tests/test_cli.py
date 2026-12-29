@@ -119,8 +119,13 @@ def test_the_running_app_makes_no_outbound_requests(tmp_path, monkeypatch):
     # The settings that switch on FastAPI's own telemetry export.
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://telemetry.example.invalid")
+    # Even with getting DOJ hashes turned on, starting and reading contact nobody. The sample
+    # has cited DOJ documents with no hash.
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    (tmp_path / cli.SETTINGS).write_text("doj_fetch = true\n", encoding="utf-8")
     script = GUARD + "from corroborate.cli import main\nraise SystemExit(main(sys.argv[1:]))\n"
-    command = [sys.executable, "-c", script, "--no-browser", "--collection", str(tmp_path / "a")]
+    command = [sys.executable, "-c", script, "--no-browser", "--sample"]
     server = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
     )
@@ -128,7 +133,7 @@ def test_the_running_app_makes_no_outbound_requests(tmp_path, monkeypatch):
         server.stdout.readline()  # "Collection: ..."
         port = int(re.search(r"127\.0\.0\.1:(\d+)", server.stdout.readline())[1])
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
-        for path in ("/", "/static/style.css"):
+        for path in ("/", "/documents", "/static/style.css"):
             connection.request("GET", path)
             response = connection.getresponse()
             response.read()
