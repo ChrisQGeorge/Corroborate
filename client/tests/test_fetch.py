@@ -179,6 +179,40 @@ def test_saving_again_does_not_ask_doj_again(client, app, server):
     assert len(server.requests) == 1
 
 
+@pytest.mark.parametrize(
+    "answer, message",
+    [
+        (pdf(status=404), "no file at this address"),
+        (pdf(status=403), "status 403"),
+        (pdf(status=429), "status 429"),
+        (pdf(status=500), "status 500"),
+        ((302, {"Location": "https://evil.example/x.pdf", "Content-Length": "0"}, b""), "302"),
+        (pdf(b"<html>Are you 18?</html>", kind="text/html"), "a web page"),
+        (pdf(b"<html>Are you 18?</html>"), "not a PDF"),
+        (pdf(length=len(PDF) + 10), "cut off"),
+        ((200, {"Content-Type": "application/pdf"}, PDF), "how long"),
+        ((200, {"Content-Type": "application/pdf", "Transfer-Encoding": "chunked"},
+          b"5\r\n%PDF-\r\n"), "whole file"),
+    ],
+)
+def test_no_hash_from_a_bad_answer(client, app, server, lookups, answer, message):
+    server.answer = answer
+    document_id = add(app.state.root)
+    assert message in fetched(client, document_id)
+    assert read(app.state.root, document_id).sha256 == ""
+    # One try, to DOJ only: no retry, and a redirect is not followed.
+    assert lookups == [("www.justice.gov", 80)] and len(server.requests) == 1
+
+
+def test_limits_on_size_and_time(client, app, monkeypatch):
+    document_id = add(app.state.root)
+    monkeypatch.setattr(fetch, "SIZE_LIMIT", 4)
+    assert "larger" in fetched(client, document_id)
+    monkeypatch.setattr(fetch, "SIZE_LIMIT", 1_000)
+    monkeypatch.setattr(fetch, "TIME_LIMIT", -1)
+    assert "too long" in fetched(client, document_id)
+
+
 def test_a_proxy_is_ignored_and_tls_is_verified(lookups, monkeypatch):
     for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY"):
         monkeypatch.setenv(name, "http://proxy.example:3128")
@@ -188,6 +222,41 @@ def test_a_proxy_is_ignored_and_tls_is_verified(lookups, monkeypatch):
     assert lookups == [("www.justice.gov", 443)]
     context = fetch.connect()._context
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+@pytest.mark.parametrize(
+    "source_id",
+    ["EFTA00000333@evil.example", "//evil.example/EFTA00000333", "EFTA00000333\\..\\x",
+     "https://evil.example/", "EFTA00005600"],
+)
+def test_a_source_id_cannot_choose_the_address(client, app, lookups, source_id):
+    document_id = add(app.state.root, source_id=source_id, url="https://evil.example/a.pdf")
+    assert fetched(client, document_id) == "" and lookups == []
+
+
+def test_a_recorded_hash_is_never_replaced(client, app, server):
+    root = app.state.root
+    document_id = add(root)
+    typed = "ab" * 32
+
+    def type_a_hash():
+        store.save_record(root, read(root, document_id).model_copy(update={"sha256": typed}))
+
+    server.before = type_a_hash
+    assert "changed in the meantime" in fetched(client, document_id)
+    assert read(root, document_id).sha256 == typed
+    server.before = lambda: None
+    post(client, f"/documents/{document_id}/fetch")
+    assert len(server.requests) == 1  # a document with a hash is not asked about
+
+
+def test_requests_are_spaced(client, app, server):
+    assert fetch.GAP == 10 and fetch.Fetcher(app.state.root, None).gap == 10
+    app.state.fetcher.gap = 0.3
+    for document_id in (add(app.state.root), add(app.state.root)):
+        fetched(client, document_id)
+    first, second = (when for _, _, when in server.requests)
+    assert second - first >= 0.3
 
 
 def test_the_answer_stays_out_of_the_collection(client, app, tmp_path):
@@ -209,3 +278,67 @@ def test_another_page_cannot_give_the_answer(client, app):
     data = {"answer": "yes", "token": token}
     assert client.post("/doj", data=data, headers=other).status_code == 403
     assert app.state.fetcher.consent() is None
+
+
+def test_spacing_holds_across_running_copies_and_restarts(app, tmp_path, server):
+    """Two apps, or one started again, share the settings file and so the clock."""
+    settings = tmp_path / "settings.toml"
+    client = TestClient(app, base_url=OWN, headers={"origin": OWN})
+    other = create_app(app.state.root, PORT, settings)
+    other.state.fetcher.connect = plain
+    app.state.fetcher.gap = other.state.fetcher.gap = 0.5
+    post(client, "/doj", answer="yes")
+    first, second = add(app.state.root), add(app.state.root)
+    app.state.fetcher.request(first)
+    other.state.fetcher.request(second)
+    app.state.fetcher.wait()
+    other.state.fetcher.wait()
+    restarted = fetch.Fetcher(app.state.root, settings, plain, gap=0.5)
+    restarted.request(add(app.state.root))
+    restarted.wait()
+    times = [when for _, _, when in server.requests]
+    assert len(times) == 3
+    assert all(later - sooner >= 0.5 for sooner, later in zip(times, times[1:]))
+
+
+def test_no_request_if_the_clock_file_cannot_be_kept(client, app, tmp_path, lookups):
+    (tmp_path / "settings.toml.last-request").mkdir()
+    document_id = add(app.state.root)
+    assert "Nothing was requested" in fetched(client, document_id)
+    assert lookups == []
+
+
+CHUNKED = (
+    b"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nTransfer-Encoding: chunked\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("start", "drip", "every"),
+    [
+        (b"HTTP/1.1 200 ", b"O", 0.1),  # the status line
+        (b"HTTP/1.1 200 OK\r\n", b"X-h: 1\r\n", 0.1),  # headers
+        (CHUNKED + b"\r\n5", b";", 0.1),  # a chunk-size line
+        (CHUNKED + b"\r\n5\r\n%PDF-\r\n0\r\n", b"X-t: 1\r\n", 0.1),  # trailers
+        (CHUNKED + b"\r\n5\r\n%PDF-\r\n0\r\n", b"X-t: 1\r\n" * 1000, 0),  # a flood
+    ],
+)
+def test_the_time_limit_covers_the_whole_answer(monkeypatch, lookups, server, start, drip, every):
+    stop = time.monotonic() + 8
+
+    def handle(handler):
+        handler.wfile.write(start)
+        try:
+            while time.monotonic() < stop:
+                handler.wfile.write(drip)
+                time.sleep(every)
+        except OSError:
+            pass  # the app hung up
+        handler.close_connection = True
+
+    monkeypatch.setattr(Doj, "do_GET", handle)
+    monkeypatch.setattr(fetch, "TIME_LIMIT", 0.5)
+    began = time.monotonic()
+    with pytest.raises(fetch.Failed, match="too long"):
+        fetch.download_hash(333, plain)
+    assert time.monotonic() - began < 3
