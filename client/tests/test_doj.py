@@ -75,3 +75,17 @@ def test_a_typed_address_like_ours_survives_a_change_of_number(tmp_path, new_id)
     client.post(path, data=data)
     [document] = store.load_collection(tmp_path).documents.values()
     assert (document.source_id, document.url) == (new_id, typed)
+
+
+def test_the_doj_question_never_sits_above_typed_text(tmp_path):
+    """Answering it reloads the page, which would empty the editor or the refused form."""
+    store.init_collection(tmp_path)
+    app = create_app(tmp_path, PORT, settings=tmp_path / "settings.toml")
+    client = TestClient(app, base_url=OWN, headers={"origin": OWN})
+    app.state.fetcher.waiting.add("doc-0123456789abcdef")
+    token = app.state.token
+    created = client.post("/inquiries", data={"token": token, "title": "q"})
+    question = "Get file hashes from the US Department of Justice?"
+    assert str(created.url).endswith("/edit") and question not in created.text
+    assert question not in client.post("/inquiries", data={"token": token, "title": ""}).text
+    assert question in client.get("/").text
