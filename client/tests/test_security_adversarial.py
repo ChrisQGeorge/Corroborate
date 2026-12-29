@@ -361,7 +361,7 @@ def test_markdown_export_neutralises_text(root, text):
 def test_download_names_come_from_ids_only(client):
     """Plain lower-case letters and digits of the title, then the id. Nothing else gets through."""
     inquiry = store.load_collection(client.app.state.root).inquiries[INQ]
-    inquiry.title = 'Ab "c"; ../é\u202e.exe'
+    inquiry.title = 'Ab "c"; ../é\u200f.exe'
     store.save_record(client.app.state.root, inquiry)
     for ending in ("md", "zip"):
         disposition = client.get(f"/inquiries/{INQ}/export.{ending}").headers["content-disposition"]

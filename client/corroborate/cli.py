@@ -12,6 +12,7 @@ from pathlib import Path
 import uvicorn
 
 from corroborate import store
+from corroborate.model import printable
 from corroborate.web.app import create_app
 
 DEFAULT_PORT = 8765
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     except (store.StoreError, OSError) as error:
         if isinstance(error, OSError) and error.errno == errno.EADDRINUSE:
             error = f"port {args.port} is already in use. Leave --port out to take a free one."
-        print(f"corroborate: {error}", file=sys.stderr)
+        print(f"corroborate: {printable(str(error))}", file=sys.stderr)
         return 1
 
     # A Windows pipe or log file may not hold every character of a folder name.

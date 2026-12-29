@@ -28,7 +28,13 @@ COMMENT_ID = r"cm-[0-9a-f]{8}"
 LETTER = r"[A-Z]{1,2}"
 
 _PARTIAL_DATE = re.compile(r"[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# The last two ranges reorder text on screen, so it would read differently from what is stored.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+
+
+def printable(text: str) -> str:
+    """For the terminal: a hostile file must not be able to move the cursor or hide lines."""
+    return "".join(c if c.isprintable() or c == "\n" else ascii(c)[1:-1] for c in text)
 
 
 def _clean(text: str) -> str:
@@ -67,7 +73,9 @@ def _partial_date(text: str) -> str:
 def _web_url(text: str) -> str:
     # Anything else (javascript:, file:, data:) must never become a link.
     # isprintable refuses control and direction-override characters, which can disguise a link.
-    if text and not (text.isprintable() and re.fullmatch(r"https?://[^\s\"'<>\\]+", text)):
+    # No "name@" before the host: https://real.site@other.site goes to other.site.
+    shape = r"https?://(?![^/?#]*@)[^\s\"'<>\\]+"
+    if text and not (text.isprintable() and re.fullmatch(shape, text)):
         raise ValueError("must be an http or https address")
     return text
 
