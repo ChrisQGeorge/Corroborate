@@ -26,6 +26,7 @@ else:
 from . import checks, model
 from .model import Collection, CollectionInfo, Document, Inquiry, LoadError, Record
 
+SAMPLE = Path(__file__).parent / "sample"
 # Folder names, which are also the names of the Collection fields that hold their records.
 KINDS = {"documents": (model.DOCUMENT_ID, Document), "inquiries": (model.INQUIRY_ID, Inquiry)}
 MAX_RECORDS = model.MAX_FILES - 1  # collection.toml is the other file, as counted in a zip
@@ -299,3 +300,12 @@ def init_collection(root: Path, title: str = "") -> None:
     for folder in KINDS:
         (root / folder).mkdir(parents=True, exist_ok=True)
     write_info(root, CollectionInfo(title=title))
+
+
+def copy_sample(root: Path) -> None:
+    """Put the sample collection in a new or empty folder."""
+    if not _is_empty_or_missing(root):
+        raise StoreError("The sample needs a new or empty folder.")
+    # collection.toml last: a copy cut short is then not mistaken for a whole collection.
+    for source in [*SAMPLE.glob("*/*.toml"), SAMPLE / "collection.toml"]:
+        _write(root / source.relative_to(SAMPLE), source.read_bytes())
