@@ -1,0 +1,2 @@
+# Git on Windows would otherwise check files out with CRLF; the app writes LF.
+* text=auto eol=lf
