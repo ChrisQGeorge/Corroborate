@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Update - Corroborate{% endblock %}
+{% block head %}{% if restarting %}<meta http-equiv="refresh" content="8; url=/update">{% endif %}{% endblock %}
+{% block ask %}{% endblock %}
+{% block content %}
+<h1>Update</h1>
+{% if restarting %}
+<p><strong>Restarting with {% if offer.version %}version {{ offer.version }}{% else
+  %}alpha {{ offer.commit[:12] }}{% endif %}.</strong>
+  If the page does not come back, reload it.</p>
+{% if backup %}<p>Your collection was copied to <code>{{ backup }}</code> first.</p>{% endif %}
+{% else %}
+<p>Running version {{ running.version }}{% if running.alpha
+  %}, alpha <code>{{ running.commit[:12] }}</code>{% endif %}.</p>
+{% if backup %}<p>Your collection was copied to <code>{{ backup }}</code> before this alpha was
+  installed.</p>{% endif %}
+{% if failed %}<p>The update to {{ failed }} did not start, so the previous version is running.</p>{% endif %}
+{% if message %}<p class="text">{{ message }}</p>{% endif %}
+{% if not can_update %}
+<p>This copy cannot update itself. To get one that can, install it once with this command, then
+  start it with <code>corroborate</code>:</p>
+<pre>uv tool install "https://github.com/ChrisQGeorge/Corroborate/archive/refs/heads/public-ai-assisted.zip#subdirectory=client"</pre>
+{% else %}
+{% if offer %}
+{% if offer.version %}
+<h2>Version {{ offer.version }} is available</h2>
+<p>Commit <code>{{ offer.commit[:12] }}</code></p>
+{% else %}
+<h2>An alpha version is available</h2>
+<p>Commit <code>{{ offer.commit[:12] }}</code>, {{ offer.date }}. Your collection is copied
+  before it is installed.</p>
+{% endif %}
+{% if offer.notes %}<pre class="text">{{ offer.notes }}</pre>{% endif %}
+<form method="post" action="/update/install">
+  {% include "_token.html" %}
+  <p>This can take a minute.</p>
+  <button>Update and restart</button>
+</form>
+{% endif %}
+<form method="post" action="/update/check">
+  {% include "_token.html" %}
+  <p><label><input type="checkbox" name="alpha" value="yes"{% if alpha %} checked{% endif %}>
+    Get alpha version</label></p>
+  <button>Check for updates</button>
+</form>
+<p>Checking and updating contact GitHub. Updating also downloads from PyPI.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

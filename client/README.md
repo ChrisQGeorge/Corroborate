@@ -13,9 +13,43 @@ It runs on your own computer and you use it in your web browser.
   everything that cites it says so.
 - A **collection** is the folder where all of this is kept, as small text files.
 
+## Install it once, then update inside the app
+
+With [uv](#getting-uv) installed, run this once in a terminal (PowerShell on Windows). No git is
+needed:
+
+```
+uv tool install "https://github.com/ChrisQGeorge/Corroborate/archive/refs/heads/public-ai-assisted.zip#subdirectory=client"
+```
+
+Then start the app with `corroborate`. If that is not found, run `uv tool update-shell` and open a
+new terminal.
+
+**Updating:** open **Update** in the menu, press **Check for updates**, then **Update and restart**.
+Only published releases are offered, never one older than what you have. What you trust is GitHub
+and whoever can publish to this repository: releases are not separately signed.
+
+**Alpha versions:** tick **Get alpha version** before checking, and the same buttons install the
+newest work in progress, from the branch `client-alpha-build`. It is not a release and may be
+broken. Before installing one, the app copies your collection to a new folder beside it and tells
+you where. To go back, untick the box, check, and update: you get the newest release, even if its
+version number is lower. The first alpha with this button has to be installed by command: the one
+above with `client-alpha-build` in place of `public-ai-assisted`, plus `--force`. Until you update it
+with the button, the app treats that copy like a release.
+
+The app contacts GitHub only when you press **Check for updates** or **Update and restart**, and uv
+then gets the dependencies from PyPI, checked against `uv.lock`.
+
+Each version is installed beside the others in `.corroborate/app` in your home folder, so a failed
+update leaves the old one working. Updating does not change your collection or settings. `uv tool
+list` keeps showing the version you installed first.
+
+**Uninstalling:** `uv tool uninstall corroborate`, then delete `.corroborate/app`. Do not delete all
+of `.corroborate`: your signing key is there.
+
 ## Run it
 
-Three things are needed: [uv](https://docs.astral.sh/uv/) (it fetches Python if necessary),
+Other ways to run it cannot update themselves. Three things are needed: [uv](https://docs.astral.sh/uv/) (it fetches Python if necessary),
 [git](https://git-scm.com/downloads), and an internet connection for the first start. Then, in a
 terminal (PowerShell on Windows):
 
@@ -48,6 +82,7 @@ The first two run a script from the internet; read that page first if that conce
 | Way | Are downloads checked against recorded hashes? |
 |---|---|
 | Checked install (below) | **Yes**, for the app's dependencies, using `uv.lock` |
+| `uv tool install` above | The first install: no. Every update made inside the app: yes |
 | The `uvx` command above | No. `uv.lock` is ignored and indirect dependencies are not pinned |
 | Normal install with `pip` | No |
 
@@ -305,7 +340,9 @@ saved once in the app before it can be signed.
   unused, or pointing at something not in the collection; no conclusion, here or in a cited inquiry;
   comments on a deleted line; open gaps; circles.
 - It does not store source documents.
-- It sends nothing over the network except the request to `www.justice.gov` described under
+- It sends nothing over the network except the update check and download described under
+  [Install it once](#install-it-once-then-update-inside-the-app), and the request to
+  `www.justice.gov` described under
   [DOJ files](#doj-files), and only after you allow it. It listens only on your own computer. Other
   programs on the same computer can still read and change your collection.
 
