@@ -1,3 +1,4 @@
+import os
 import stat
 
 import pytest
@@ -34,7 +35,8 @@ def statement(private, kind="approve", **fields):
 def test_key_is_encrypted_private_and_never_overwritten(key, private, tmp_path):
     pem = key.read_bytes()
     assert pem.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    if os.name != "nt":  # Windows has no such permissions; the README says so
+        assert stat.S_IMODE(key.stat().st_mode) == 0o600
     with pytest.raises(ValueError, match="Wrong passphrase"):
         signing.load_key(key, "correct horsf")
     with pytest.raises(FileExistsError):

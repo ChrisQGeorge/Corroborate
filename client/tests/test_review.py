@@ -383,7 +383,7 @@ def test_hostile_collection_cannot_drive_the_terminal(world, capsys, command):
 
 def test_key_file_is_slow_to_guess(tmp_path):
     signing.create_key(tmp_path / "key", PASS)
-    text = (tmp_path / "key").read_text()
+    text = (tmp_path / "key").read_text("utf-8")
     blob = base64.b64decode("".join(text.splitlines()[1:-1]))
     assert b"bcrypt" in blob and signing.KDF_ROUNDS.to_bytes(4, "big") in blob
     assert signing.KDF_ROUNDS >= 50
@@ -406,13 +406,13 @@ def test_preview_will_not_replace_a_published_site(world):
     site.build(world.root, out, world.trust_path, False)
     with pytest.raises(store.StoreError, match="published site"):
         site.build(world.root, out, world.trust_path, True)
-    assert "noindex" not in (out / "index.html").read_text()
+    assert "noindex" not in (out / "index.html").read_text("utf-8")
 
 
 def test_preview_says_what_publishing_would_leave_out(world):
     site.build(world.root, world.tmp / "out", world.trust_path, True)
     page = world.tmp / "out" / "inquiries" / f"{world.base.id}.html"
-    assert "Would not be published: no submission" in page.read_text()
+    assert "Would not be published: no submission" in page.read_text("utf-8")
 
 
 def test_import_repairs_a_damaged_signature(world):

@@ -84,7 +84,7 @@ def test_preview_is_safe_html_with_working_relative_links(root, out):
     html = [name for name in written if name.endswith(".html")]
     assert len(html) == 5
     for name in html:
-        text = files(out)[name].read_text()
+        text = files(out)[name].read_text("utf-8")
         assert "PREVIEW. Not reviewed." in text and "noindex" in text
         assert "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'" in text
         for tag, attrs in Page(text).tags:
@@ -97,7 +97,7 @@ def test_preview_is_safe_html_with_working_relative_links(root, out):
                 assert tag == "a" and attrs["rel"] == "noreferrer noopener"
             else:
                 assert posixpath.normpath(posixpath.join(posixpath.dirname(name), link)) in written
-    page = files(out)[f"inquiries/{top.id}.html"].read_text()
+    page = files(out)[f"inquiries/{top.id}.html"].read_text("utf-8")
     assert "This inquiry is withdrawn." in page and "Rests on a hypothesis" in page
     assert f'<a href="{basis.id}.html">' in page
 
@@ -118,7 +118,7 @@ def everything(out):
     """All the text in the site, the zip's files included."""
     with zipfile.ZipFile(out / "collection.zip") as zipped:
         inside = [zipped.read(name).decode() for name in zipped.namelist()]
-    pages = [p.read_text() for name, p in files(out).items() if name != "collection.zip"]
+    pages = [p.read_text("utf-8") for name, p in files(out).items() if name != "collection.zip"]
     return "\n".join([*pages, *inside, *files(out)])
 
 
@@ -145,7 +145,7 @@ def test_only_published_records_reach_the_site(root, out, trust, monkeypatch):
     site.build(root, out, trust, preview=False)
     pages = set(files(out)) - {".corroborate-site"}
     assert pages == {"index.html", "timeline.html", "style.css", "collection.zip", "robots.txt"}
-    assert "Nothing is published yet." in (out / "index.html").read_text()
+    assert "Nothing is published yet." in (out / "index.html").read_text("utf-8")
     assert "Shown" not in everything(out)
 
 

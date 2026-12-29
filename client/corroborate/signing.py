@@ -65,7 +65,9 @@ def create_key(path: Path, passphrase: str) -> str:
         builder.build(passphrase.encode("utf-8")),
     )
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # O_EXCL fails if anything, even a link, is already there.
+    # O_EXCL fails if anything is already there. On Windows it would still follow a link.
+    if path.is_symlink():
+        raise FileExistsError(f"{path} is a link.")
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
         file.write(pem)
     return public_hex(private)
