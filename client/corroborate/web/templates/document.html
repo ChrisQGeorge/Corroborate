@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_badge.html" import badge %}
+{% block title %}{{ document.title }} - Corroborate{% endblock %}
+{% block content %}
+  <h1>{{ document.title }}</h1>
+  <dl>
+    {% if document.url %}<dt>Address</dt>
+      <dd><a href="{{ document.url }}" rel="noreferrer noopener">{{ document.url }}</a></dd>{% endif %}
+    {% if document.source_id %}<dt>Source ID</dt><dd>{{ document.source_id }}</dd>{% endif %}
+    {% if document.publisher %}<dt>Publisher</dt><dd>{{ document.publisher }}</dd>{% endif %}
+    {% if document.date %}<dt>Date</dt><dd>{{ document.date }}</dd>{% endif %}
+    {% if document.notes %}<dt>Notes</dt><dd>{{ document.notes }}</dd>{% endif %}
+    {% if document.sha256 %}<dt>SHA-256</dt>
+      <dd>{{ document.sha256 }}
+        {% if document.sha256_date %}<span class="muted">taken {{ document.sha256_date }}</span>{% endif %}</dd>{% endif %}
+  </dl>
+
+  {% if document.sha256 %}
+    <h2>Check a file</h2>
+    {% if result %}<p class="note">{{ result }}</p>{% endif %}
+    <form method="post" action="/documents/{{ document.id }}/check" enctype="multipart/form-data">
+      {% include "_token.html" %}
+      <label>Choose your copy. It is compared and not saved. <input type="file" name="file" required></label>
+      <button>Check file</button>
+    </form>
+  {% endif %}
+
+  <h2>Cited by</h2>
+  <ul>
+    {% for inquiry, label in citing %}
+      <li><a href="/inquiries/{{ inquiry.id }}">{{ inquiry.title }}</a> {{ badge(label) }}</li>
+    {% else %}
+      <li class="muted">No inquiry cites this document.</li>
+    {% endfor %}
+  </ul>
+
+  <h2>Change</h2>
+  <form method="post" action="/documents/{{ document.id }}" enctype="multipart/form-data">
+    {% include "_token.html" %}
+    <input type="hidden" name="version" value="{{ version }}">
+    {% include "_document_form.html" %}
+    {% if document.sha256 %}
+      <label><input type="checkbox" name="replace_hash" value="yes"> Replace the recorded hash
+        (needed if the file chosen above differs from it)</label>
+    {% endif %}
+    <button>Save document</button>
+  </form>
+
+  <h2>Delete</h2>
+  {% if citing %}
+    <p class="muted">A document that an inquiry cites cannot be deleted.</p>
+  {% else %}
+    <details>
+      <summary>Delete this document…</summary>
+      <form method="post" action="/documents/{{ document.id }}/delete">
+        {% include "_token.html" %}
+        <input type="hidden" name="version" value="{{ version }}">
+        <button>Yes, delete it for good</button>
+      </form>
+    </details>
+  {% endif %}
+{% endblock %}
