@@ -233,6 +233,54 @@ class Collection(Strict):
         return {**self.documents, **self.inquiries}
 
 
+Label = Literal[
+    "withdrawn", "basis withdrawn", "basis missing", "circular", "hypothesis",
+    "rests on hypothesis", "unfinished", "complete",
+]
+
+
+class State(Strict):
+    """How far an inquiry can be relied on, including everything it cites at any depth."""
+
+    withdrawn: bool = False
+    gaps: list[str] = Field(default_factory=list)  # its own unanswered line ids
+    hypotheses: list[str] = Field(default_factory=list)  # cited inquiries that have gaps
+    withdrawn_basis: list[str] = Field(default_factory=list)  # cited inquiries withdrawn
+    missing_basis: list[str] = Field(default_factory=list)  # cited ids not in the collection
+    circular: bool = False  # it, or something under it, cites itself
+    # It or cited inquiries with no conclusion, or a line using an exhibit that is not there.
+    unfinished: list[str] = Field(default_factory=list)
+
+    @property
+    def label(self) -> Label:
+        """The most serious of the above."""
+        if self.withdrawn:
+            return "withdrawn"
+        if self.withdrawn_basis:
+            return "basis withdrawn"
+        if self.missing_basis:
+            return "basis missing"
+        if self.circular:
+            return "circular"
+        if self.gaps:
+            return "hypothesis"
+        if self.hypotheses:
+            return "rests on hypothesis"
+        if self.unfinished:
+            return "unfinished"
+        return "complete"
+
+
+class Problem(Strict):
+    """A fault of form. Shown to the user; it never blocks saving."""
+
+    code: Literal[
+        "undefined-exhibit", "unused-exhibit", "missing-target", "no-conclusion",
+        "cited-has-no-conclusion", "orphan-comment", "cycle",
+    ]
+    message: str
+
+
 def new_id(kind: Literal["doc", "inq", "ln", "cm"]) -> str:
     return f"{kind}-{secrets.token_hex(8 if kind in ('doc', 'inq') else 4)}"
 

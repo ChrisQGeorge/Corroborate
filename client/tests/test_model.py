@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from corroborate import model
-from corroborate.model import Document, Exhibit, Inquiry, Line, When
+from corroborate.model import Document, Exhibit, Inquiry, Line, State, When
 
 DOC = "doc-0123456789abcdef"
 INQ = "inq-0123456789abcdef"
@@ -79,3 +79,11 @@ def test_next_letter_skips_letters_still_referred_to():
         lines=[Line(id="ln-00000000", question="q", exhibits=["B"])],
     )
     assert model.next_letter(inquiry) == "C"
+
+
+def test_state_label_takes_the_most_serious():
+    assert State().label == "complete"
+    assert State(hypotheses=[INQ]).label == "rests on hypothesis"
+    assert State(gaps=["ln-00000000"], hypotheses=[INQ]).label == "hypothesis"
+    assert State(gaps=["ln-00000000"], withdrawn_basis=[INQ]).label == "basis withdrawn"
+    assert State(withdrawn=True, withdrawn_basis=[INQ]).label == "withdrawn"
