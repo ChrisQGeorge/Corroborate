@@ -170,7 +170,11 @@ def add_statement(
             submits = _submissions(statements(root, inquiry_id)[0])
             current = sorted(i for i, s in submits.items() if s.records == records)
             if not current:
-                raise StoreError("Nobody has submitted this exact content yet.")
+                advice = (
+                    " It was edited after it was submitted: to decide on the submitted version,"
+                    " import the author's zip again and tick “Replace my copy”."
+                )
+                raise StoreError(f"Nobody has submitted this exact content yet.{advice if submits else ''}")
             if submission is None and len(current) > 1:
                 choices = ", ".join(f"{i} (from key {submits[i].key[:16]})" for i in current)
                 raise StoreError(f"Choose a submission: {choices}")
