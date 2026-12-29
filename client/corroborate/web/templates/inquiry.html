@@ -4,7 +4,8 @@
 {% block content %}
   <h1>{{ inquiry.title }}</h1>
   <p><a href="/inquiries/{{ inquiry.id }}/edit">Edit</a>
-    <a href="/inquiries/{{ inquiry.id }}/export.md">Download export.md</a></p>
+    <a href="/inquiries/{{ inquiry.id }}/export.md">Download export.md</a>
+    <a href="/inquiries/{{ inquiry.id }}/export.zip">Download export.zip</a></p>
   {% include "_status.html" %}
   {% if inquiry.note %}<p class="note">{{ inquiry.note }}</p>{% endif %}
   {% if inquiry.when %}<p>When: {{ inquiry.when.text }}</p>{% endif %}
