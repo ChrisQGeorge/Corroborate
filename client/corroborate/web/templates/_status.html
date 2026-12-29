@@ -1,0 +1,16 @@
+{# The badge, what the inquiry rests on and its faults of form. None of it blocks saving. #}
+{% from "_badge.html" import badge %}
+{% macro links(ids) %}
+  {% for id in ids %}<a href="/inquiries/{{ id }}">{{ collection.inquiries[id].title }}</a>{{ ", " if not loop.last }}{% endfor %}
+{% endmacro %}
+<p>{{ badge(state.label) }}</p>
+{% if state.withdrawn %}<p class="warning">This inquiry is withdrawn.</p>{% endif %}
+{% if state.withdrawn_basis %}<p class="warning">Rests on a withdrawn inquiry: {{ links(state.withdrawn_basis) }}</p>{% endif %}
+{% if state.missing_basis %}<p class="warning">Rests on something that is not in this collection: {{ state.missing_basis|join(", ") }}</p>{% endif %}
+{% if state.gaps %}<p class="warning">This is a hypothesis: it has {{ state.gaps|length }} open gap(s).</p>{% endif %}
+{% if state.hypotheses %}<p class="warning">Rests on a hypothesis: {{ links(state.hypotheses) }}</p>{% endif %}
+{% if problems %}
+  <ul class="problems">
+    {% for problem in problems %}<li>{{ problem.message }}</li>{% endfor %}
+  </ul>
+{% endif %}

@@ -1,0 +1,10 @@
+<label>Title <input name="title" value="{{ document.title if document }}" required maxlength="500"></label>
+<label>Web address (http or https) <input name="url" value="{{ document.url if document }}" maxlength="2000"></label>
+<label>Source ID <input name="source_id" value="{{ document.source_id if document }}" maxlength="500"></label>
+<label>Publisher <input name="publisher" value="{{ document.publisher if document }}" maxlength="500"></label>
+<label>Date (YYYY, YYYY-MM or YYYY-MM-DD) <input name="date" value="{{ document.date if document }}"></label>
+<label>Notes <textarea name="notes">{{ document.notes if document }}</textarea></label>
+<label>SHA-256 of the original file <input name="sha256" value="{{ document.sha256 if document }}"></label>
+<label>Day the hash was taken (YYYY-MM-DD) <input name="sha256_date" value="{{ document.sha256_date if document }}"></label>
+<label>Or choose the file and the hash is computed. The file is not saved.
+  <input type="file" name="file"></label>

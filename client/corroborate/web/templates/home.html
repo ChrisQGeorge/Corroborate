@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_badge.html" import badge %}
+{% block content %}
+  <h1>{{ collection.info.title or "Inquiries" }}</h1>
+  {% if collection.info.note %}<p class="note">{{ collection.info.note }}</p>{% endif %}
+  {% if collection.errors %}
+    <div class="warning">
+      <p>These files could not be loaded. They are left as they are.</p>
+      <ul>
+        {% for error in collection.errors %}<li>{{ error.file }}: {{ error.message }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+  <ul>
+    {% for inquiry, label in listed %}
+      <li><a href="/inquiries/{{ inquiry.id }}">{{ inquiry.title }}</a> {{ badge(label) }}</li>
+    {% else %}
+      <li class="muted">No inquiries yet. <a href="/documents">Add documents</a> first, then ask a question.</li>
+    {% endfor %}
+  </ul>
+  <h2>New inquiry</h2>
+  <form method="post" action="/inquiries">
+    {% include "_token.html" %}
+    <label>Main question <input name="title" required maxlength="500"></label>
+    <button>Start inquiry</button>
+  </form>
+{% endblock %}
