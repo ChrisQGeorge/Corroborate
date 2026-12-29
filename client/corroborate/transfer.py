@@ -8,10 +8,11 @@ import io
 import re
 import stat
 import zipfile
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from . import checks, model, store
-from .model import Change, Collection, ImportPlan, Inquiry, Record
+from .model import Change, Collection, CollectionInfo, ImportPlan, Inquiry, Record
 
 # The only names a zip may hold. They allow no "..", absolute path, backslash, drive
 # letter or upper case, so no two of them can land on the same file on any system.
@@ -37,13 +38,22 @@ def export_zip(root: Path, inquiry_id: str | None = None) -> bytes:
         if inquiry_id not in collection.inquiries:
             raise KeyError(inquiry_id)
         documents, inquiries = checks.rests_on(collection, inquiry_id)
+    records = collection.records
+    return zip_bytes(collection.info, [records[i] for i in documents | inquiries])
+
+
+def zip_bytes(
+    info: CollectionInfo, records: Iterable[Record], signatures: Mapping[str, bytes] = {}
+) -> bytes:
+    """A collection zip of exactly these records. signatures is name in the zip to contents."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped:
-        zipped.writestr("collection.toml", store.dump_record(collection.info))
-        for folder, ids in (("documents", documents), ("inquiries", inquiries)):
-            for record_id in sorted(ids):
-                record = getattr(collection, folder)[record_id]
-                zipped.writestr(f"{folder}/{record_id}.toml", store.dump_record(record))
+        zipped.writestr("collection.toml", store.dump_record(info))
+        for record in sorted(records, key=lambda r: r.id):  # "doc-..." sorts before "inq-..."
+            name = store.record_path(Path(), record.id).as_posix()
+            zipped.writestr(name, store.dump_record(record))
+        for name, content in sorted(signatures.items()):
+            zipped.writestr(name, content)
     return buffer.getvalue()
 
 
