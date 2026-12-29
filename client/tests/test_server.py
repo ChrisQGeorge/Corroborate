@@ -2,6 +2,7 @@ import re
 from pathlib import Path
 
 import pytest
+from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
 from corroborate import store
@@ -16,8 +17,8 @@ WEB = Path(__file__).parent.parent / "corroborate" / "web"
 
 @pytest.fixture
 def app(tmp_path):
-    store.init_archive(tmp_path / "archive")
-    app = create_app(tmp_path / "archive", PORT)
+    store.init_collection(tmp_path / "collection")
+    app = create_app(tmp_path / "collection", PORT)
     changes = []
     app.state.changes = changes
     app.add_api_route("/probe", lambda: changes.append(1), methods=["POST"])
@@ -126,6 +127,16 @@ def test_error_pages_are_escaped_and_protected(app, client, error, status):
     assert response.status_code == status
     assert "<script>" not in response.text
     assert_protected(response)
+
+
+def test_large_uploads_stay_in_memory(app, client):
+    async def probe(file: UploadFile):
+        return {"on_disk": file.file._rolled}
+
+    app.add_api_route("/upload", probe, methods=["POST"])
+    files = {"file": ("big.bin", bytes(5 * 1024 * 1024))}
+    response = client.post("/upload", data={"token": app.state.token}, files=files)
+    assert response.json() == {"on_disk": False}
 
 
 def test_templates_and_css_load_nothing_from_elsewhere():

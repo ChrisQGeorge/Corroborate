@@ -1,4 +1,4 @@
-"""What stops other web pages from reading or changing the archive.
+"""What stops other web pages from reading or changing the collection.
 
 Any site open in the same browser can send requests to 127.0.0.1, or point its own
 domain name at it (DNS rebinding). So the Host must be exactly ours, and a change

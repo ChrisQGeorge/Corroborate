@@ -1,4 +1,4 @@
-"""The `corroborate` command: open an archive folder and serve it on this computer only."""
+"""The `corroborate` command: open a collection folder and serve it on this computer only."""
 
 import argparse
 import contextlib
@@ -33,31 +33,32 @@ def _listen(port: int | None) -> socket.socket:
     return sock
 
 
-def _open_archive(folder: Path | None, sample: bool) -> Path:
-    """Create the archive if there is none. An existing one is opened as it is."""
-    name = "corroborate-sample" if sample else "corroborate-archive"
+def _open_collection(folder: Path | None, sample: bool) -> Path:
+    """Create the collection if there is none. An existing one is opened as it is."""
+    name = "corroborate-sample" if sample else "corroborate-collection"
     root = (folder or Path.home() / name).expanduser()
     if not sample:
-        store.init_archive(root)
-    elif not (root / "archive.toml").exists():
+        store.init_collection(root)
+    elif not (root / "collection.toml").exists():
         store.copy_sample(root)
-    store.load_archive(root)  # stop here, not in the browser, if archive.toml is unreadable
+    store.load_collection(root)  # stop here, not in the browser, if collection.toml is unreadable
     return root
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="corroborate", description="Connect documents and record why.")
-    parser.add_argument("--archive", type=Path, help="archive folder (default: in your home folder)")
+    help_text = "collection folder (default: in your home folder)"
+    parser.add_argument("--collection", type=Path, help=help_text)
     parser.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: {DEFAULT_PORT})")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
-    parser.add_argument("--sample", action="store_true", help="open the example archive")
+    parser.add_argument("--sample", action="store_true", help="open the example collection")
     args = parser.parse_args(argv)
     # Browsers leave ":80" out of the Host header, which the server would then refuse.
     if args.port is not None and not 1024 <= args.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
 
     try:
-        root = _open_archive(args.archive, args.sample)
+        root = _open_collection(args.collection, args.sample)
         sock = _listen(args.port)
     except (store.StoreError, OSError) as error:
         print(f"corroborate: {error}", file=sys.stderr)
@@ -65,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
 
     port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}/"
-    print(f"Archive: {root}\nOpen {url} (Ctrl+C to stop)", flush=True)
+    print(f"Collection: {root}\nOpen {url} (Ctrl+C to stop)", flush=True)
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
 

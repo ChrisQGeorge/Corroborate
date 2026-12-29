@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 
 from corroborate import store
-from corroborate.model import Archive
+from corroborate.model import Collection
 
 _loader = jinja2.FileSystemLoader(Path(__file__).parent / "templates")
 templates = Jinja2Templates(env=jinja2.Environment(loader=_loader, autoescape=True))
@@ -20,9 +20,9 @@ def render(request: Request, name: str, status: int = 200, **context) -> Respons
     return templates.TemplateResponse(request, name, context, status_code=status)
 
 
-def load(request: Request) -> Archive:
+def load(request: Request) -> Collection:
     # Read from disk every time, so hand edits show up on reload.
-    return store.load_archive(request.app.state.root)
+    return store.load_collection(request.app.state.root)
 
 
 def get_or_404(records: dict, record_id: str):

@@ -24,20 +24,20 @@ def served(monkeypatch, tmp_path):
     return served
 
 
-def test_first_start_creates_the_archive(served, tmp_path, capsys):
+def test_first_start_creates_the_collection(served, tmp_path, capsys):
     assert cli.main(["--no-browser"]) == 0
-    assert (tmp_path / "corroborate-archive" / "archive.toml").is_file()
+    assert (tmp_path / "corroborate-collection" / "collection.toml").is_file()
     host, port = served["address"]
     assert host == "127.0.0.1"
     assert served["state"].port == port
     assert f"http://127.0.0.1:{port}/" in capsys.readouterr().out
 
 
-def test_second_start_keeps_the_archive(served, tmp_path):
-    cli.main(["--no-browser", "--archive", str(tmp_path / "mine")])
-    info = tmp_path / "mine" / "archive.toml"
+def test_second_start_keeps_the_collection(served, tmp_path):
+    cli.main(["--no-browser", "--collection", str(tmp_path / "mine")])
+    info = tmp_path / "mine" / "collection.toml"
     info.write_text('format = 1\ntitle = "Kept"\n', encoding="utf-8")
-    assert cli.main(["--no-browser", "--archive", str(tmp_path / "mine")]) == 0
+    assert cli.main(["--no-browser", "--collection", str(tmp_path / "mine")]) == 0
     assert "Kept" in info.read_text(encoding="utf-8")
 
 
@@ -50,7 +50,7 @@ def test_sample(served, tmp_path):
 
 def test_sample_never_writes_into_other_files(served, tmp_path, capsys):
     (tmp_path / "notes.txt").write_text("mine", encoding="utf-8")
-    assert cli.main(["--no-browser", "--sample", "--archive", str(tmp_path)]) == 1
+    assert cli.main(["--no-browser", "--sample", "--collection", str(tmp_path)]) == 1
     assert [p.name for p in tmp_path.iterdir()] == ["notes.txt"]
     assert "corroborate:" in capsys.readouterr().err
 
@@ -120,12 +120,12 @@ def test_the_running_app_makes_no_outbound_requests(tmp_path, monkeypatch):
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://telemetry.example.invalid")
     script = GUARD + "from corroborate.cli import main\nraise SystemExit(main(sys.argv[1:]))\n"
-    command = [sys.executable, "-c", script, "--no-browser", "--archive", str(tmp_path / "a")]
+    command = [sys.executable, "-c", script, "--no-browser", "--collection", str(tmp_path / "a")]
     server = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
     )
     try:
-        server.stdout.readline()  # "Archive: ..."
+        server.stdout.readline()  # "Collection: ..."
         port = int(re.search(r"127\.0\.0\.1:(\d+)", server.stdout.readline())[1])
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
         for path in ("/", "/static/style.css"):

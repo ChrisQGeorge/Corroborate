@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
+from starlette.formparsers import MultiPartParser
 
 from corroborate import store
 from corroborate.web import documents, inquiries, security, views
@@ -19,6 +20,9 @@ from corroborate.web.common import render
 NO_TELEMETRY = dict.fromkeys(
     ("tracing", "metrics", "logs", "operation_spans", "auto_configure"), False
 )
+
+# Keep uploads in memory: past 1 MiB, Starlette would write them to a temporary file.
+MultiPartParser.spool_max_size = security.MAX_BODY_BYTES
 
 
 def create_app(root: Path, port: int) -> FastAPI:
