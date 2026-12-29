@@ -1,4 +1,4 @@
-"""Getting the SHA-256 of one cited DOJ file. This is the only outbound request in the app.
+"""Getting the SHA-256 of one cited DOJ file. The other outbound requests are in update.py.
 
 It goes to www.justice.gov only, over https, and only after the user has said yes. The
 address is built from the file number, never taken from a document's web address. The file

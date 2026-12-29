@@ -596,8 +596,14 @@ def test_the_whole_app_opens_no_connection(root, monkeypatch):
 def test_no_network_client_is_imported():
     banned = {"httpx", "requests", "urllib", "http", "aiohttp", "smtplib", "ftplib", "subprocess"}
     for path in PACKAGE.rglob("*.py"):
-        # fetch.py is the one place that may make a request; test_fetch.py holds it to that.
-        allowed = {"http"} if path == PACKAGE / "fetch.py" else set()
+        # fetch.py gets DOJ hashes and update.py talks to GitHub; nothing else may make a
+        # request. Only the installer and the launcher start other programs.
+        allowed = {
+            PACKAGE / "fetch.py": {"http"},
+            PACKAGE / "update.py": {"http"},
+            PACKAGE / "installer.py": {"subprocess"},
+            PACKAGE / "launch.py": {"subprocess"},
+        }.get(path, set())
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             names = []
             if isinstance(node, ast.Import):
