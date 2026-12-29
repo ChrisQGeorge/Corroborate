@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Edit: {{ inquiry.title }} - Corroborate{% endblock %}
+{% block ask %}
+  {% if ask_doj %}
+    <p class="note">To get file hashes from DOJ, save, then answer the question on the
+      <a href="/inquiries/{{ inquiry.id }}">reading view</a>.</p>
+  {% endif %}
+{% endblock %}
 {% block content %}
   {% macro target_options(selected) %}
     <optgroup label="Documents">

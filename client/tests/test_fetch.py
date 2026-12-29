@@ -154,7 +154,8 @@ def test_yes_to_the_question_gets_what_was_waiting(client, app, lookups, server)
     [inquiry] = store.load_collection(root).inquiries.values()
     page = post(client, f"/inquiries/{inquiry.id}", new_target=document_id,
                 version=store.version_of(inquiry))
-    assert "yes, 18 or over" in page.text and lookups == []
+    assert "answer the question on the" in page.text
+    assert "yes, 18 or over" in client.get(f"/inquiries/{inquiry.id}").text and lookups == []
 
     post(client, "/doj", answer="yes")
     assert read(root, document_id).sha256 == HASH

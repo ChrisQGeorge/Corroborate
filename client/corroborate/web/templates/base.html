@@ -19,7 +19,8 @@
     </nav>
   </header>
   <main>
-    {% if ask_doj %}{% include "_doj_ask.html" %}{% endif %}
+    {# Answering reloads the page, so pages with typed text to lose leave this block empty. #}
+    {% block ask %}{% if ask_doj %}{% include "_doj_ask.html" %}{% endif %}{% endblock %}
     {% block content %}{% endblock %}
   </main>
 </body>
