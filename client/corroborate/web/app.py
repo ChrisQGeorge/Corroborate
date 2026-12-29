@@ -12,8 +12,8 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartParser
 
-from corroborate import fetch, store
-from corroborate.web import documents, inquiries, online, security, views
+from corroborate import fetch, signing, store
+from corroborate.web import documents, inquiries, online, reviews, security, views
 from corroborate.web.common import own_page, render
 
 # FastAPI can export telemetry, and an environment variable can switch that on.
@@ -79,9 +79,16 @@ def create_app(root: Path, port: int, settings: Path | None = None) -> FastAPI:
     app.state.token = secrets.token_urlsafe(32)  # new at every launch
     app.state.pending_import = None
     app.state.fetcher = fetch.Fetcher(root, settings)
+    app.state.key = signing.default_key()  # read only when something is signed
     security.install(app)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
-    for router in (documents.router, inquiries.router, views.router, online.router):
+    for router in (
+        documents.router,
+        inquiries.router,
+        reviews.router,
+        views.router,
+        online.router,
+    ):
         app.include_router(router)
     _error_pages(app)
     return app
