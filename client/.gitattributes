@@ -1,2 +1,5 @@
 # Git on Windows would otherwise check files out with CRLF; the app writes LF.
 * text=auto eol=lf
+
+# Filled in with the commit id by `git archive`, which also makes GitHub's zip downloads.
+corroborate/commit.py export-subst
