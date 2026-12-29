@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Edit: {{ inquiry.title }} - Corroborate{% endblock %}
+{% block content %}
+  {% set hidden %}
+    {% include "_token.html" %}<input type="hidden" name="revision" value="{{ inquiry.revision }}">
+  {% endset %}
+  {% set base = "/inquiries/" ~ inquiry.id %}
+  {% macro target_options(selected) %}
+    <optgroup label="Documents">
+      {% for d in collection.documents.values()|sort(attribute="title") %}
+        <option value="{{ d.id }}"{% if d.id == selected %} selected{% endif %}>{{ d.title }}</option>
+      {% endfor %}
+    </optgroup>
+    <optgroup label="Inquiries (their conclusion)">
+      {% for i in collection.inquiries.values()|sort(attribute="title") if i.id != inquiry.id %}
+        <option value="{{ i.id }}"{% if i.id == selected %} selected{% endif %}>{{ i.title }}</option>
+      {% endfor %}
+    </optgroup>
+    {# Kept as a choice, so saving the part does not silently point somewhere else. #}
+    {% if selected and selected not in collection.documents
+          and (selected not in collection.inquiries or selected == inquiry.id) %}
+      <option value="{{ selected }}" selected>{{ selected }} (cannot be chosen again)</option>
+    {% endif %}
+  {% endmacro %}
+  {% macro letter_boxes(used) %}
+    {% set letters = inquiry.exhibits|map(attribute="letter")|list %}
+    {% for letter in letters %}
+      <label><input type="checkbox" name="exhibits" value="{{ letter }}"{% if letter in used %} checked{% endif %}> Exhibit {{ letter }}</label>
+    {% endfor %}
+    {% for letter in used|unique if letter not in letters %}
+      <label><input type="checkbox" name="exhibits" value="{{ letter }}" checked> Exhibit {{ letter }} (does not exist)</label>
+    {% endfor %}
+  {% endmacro %}
+
+  <h1>{{ inquiry.title }}</h1>
+  <p><a href="{{ base }}">Back to reading view</a></p>
+  <p class="warning">Do not try to identify a redacted person. They may be a victim. Being named in a document is not evidence of wrongdoing.</p>
+  {% include "_status.html" %}
+  <p class="muted">Each button saves only its own box.</p>
+
+  <form method="post" action="{{ base }}">
+    {{ hidden }}
+    <label>Main question <input name="title" value="{{ inquiry.title }}" required maxlength="500"></label>
+    <label>Note (a caveat shown with the inquiry) <textarea name="note">{{ inquiry.note }}</textarea></label>
+    <label>Conclusion <textarea name="conclusion">{{ inquiry.conclusion }}</textarea></label>
+    <label>When it happened: from (YYYY, YYYY-MM or YYYY-MM-DD)
+      <input name="when_start" value="{{ inquiry.when.start if inquiry.when }}"></label>
+    <label>to (only for a range) <input name="when_end" value="{{ inquiry.when.end if inquiry.when }}"></label>
+    <label>Where <input name="where" value="{{ inquiry.where }}" maxlength="500"></label>
+    <button>Save inquiry</button>
+  </form>
+
+  <h2 id="exhibits">Exhibits</h2>
+  {% for exhibit in inquiry.exhibits %}
+    <h3>Exhibit {{ exhibit.letter }}</h3>
+    <form method="post" action="{{ base }}/exhibits/{{ exhibit.letter }}">
+      {{ hidden }}
+      <label>Points to <select name="target" required>{{ target_options(exhibit.target) }}</select></label>
+      <label>Exact part (page, region, sentence) <textarea name="part">{{ exhibit.part }}</textarea></label>
+      <button>Save exhibit</button>
+    </form>
+    <form method="post" action="{{ base }}/exhibits/{{ exhibit.letter }}/delete" class="inline">
+      {{ hidden }}<button>Delete exhibit {{ exhibit.letter }}</button>
+    </form>
+  {% endfor %}
+  <h3>Add an exhibit</h3>
+  <form method="post" action="{{ base }}/exhibits">
+    {{ hidden }}
+    <label>Points to <select name="target" required><option value="">Choose…</option>{{ target_options("") }}</select></label>
+    <label>Exact part (page, region, sentence) <textarea name="part"></textarea></label>
+    <button>Add exhibit</button>
+  </form>
+
+  <h2 id="lines">Questions and answers</h2>
+  {% for line in inquiry.lines %}
+    <h3 id="{{ line.id }}">Line {{ loop.index }}</h3>
+    <form method="post" action="{{ base }}/lines/{{ line.id }}"{% if line.is_gap %} class="gap"{% endif %}>
+      {{ hidden }}
+      <label>Question <textarea name="question" required>{{ line.question }}</textarea></label>
+      <label>Answer (blank = open gap) <textarea name="answer">{{ line.answer }}</textarea></label>
+      {{ letter_boxes(line.exhibits) }}
+      <button>Save line</button>
+    </form>
+    {% for direction in ["up", "down"] %}
+      <form method="post" action="{{ base }}/lines/{{ line.id }}/move" class="inline">
+        {{ hidden }}<button name="direction" value="{{ direction }}">Move {{ direction }}</button>
+      </form>
+    {% endfor %}
+    <form method="post" action="{{ base }}/lines/{{ line.id }}/delete" class="inline">
+      {{ hidden }}<button>Delete line</button>
+    </form>
+  {% endfor %}
+  <h3>Add a line</h3>
+  <form method="post" action="{{ base }}/lines">
+    {{ hidden }}
+    <label>Question <textarea name="question" required></textarea></label>
+    <label>Answer (blank = open gap) <textarea name="answer"></textarea></label>
+    {{ letter_boxes([]) }}
+    <button>Add line</button>
+  </form>
+
+  <h2 id="comments">Review comments</h2>
+  {% set line_ids = inquiry.lines|map(attribute="id")|list %}
+  {% for comment in inquiry.comments %}
+    <p class="note">{{ comment.by or "Comment" }}
+      {% if comment.line in line_ids %}on line {{ line_ids.index(comment.line) + 1 }}{% endif %}: {{ comment.text }}</p>
+    <form method="post" action="{{ base }}/comments/{{ comment.id }}/delete" class="inline">
+      {{ hidden }}<button>Delete comment</button>
+    </form>
+  {% endfor %}
+  <form method="post" action="{{ base }}/comments">
+    {{ hidden }}
+    <label>About <select name="line">
+      <option value="">The whole inquiry</option>
+      {% for line in inquiry.lines %}<option value="{{ line.id }}">Line {{ loop.index }}</option>{% endfor %}
+    </select></label>
+    <label>Your name (optional) <input name="by" maxlength="500"></label>
+    <label>Comment <textarea name="text" required></textarea></label>
+    <button>Add comment</button>
+  </form>
+
+  <h2>{{ "Restore" if inquiry.withdrawn else "Withdraw" }}</h2>
+  <p>A withdrawn inquiry is kept. Everything that cites it is flagged.</p>
+  <form method="post" action="{{ base }}/withdraw">
+    {{ hidden }}
+    <button name="withdrawn" value="{{ 'no' if inquiry.withdrawn else 'yes' }}">
+      {{ "Restore this inquiry" if inquiry.withdrawn else "Withdraw this inquiry" }}</button>
+  </form>
+{% endblock %}
