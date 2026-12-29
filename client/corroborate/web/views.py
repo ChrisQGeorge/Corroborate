@@ -1,13 +1,14 @@
-"""Timeline and downloads."""
+"""Timeline, downloads and import."""
 
 import re
+import secrets
 
 from fastapi import APIRouter, Request
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 
 from corroborate import export, timeline, transfer
-from corroborate.model import Inquiry
-from corroborate.web.common import get_or_404, load, render
+from corroborate.model import MAX_ZIP_BYTES, Collection, Inquiry
+from corroborate.web.common import chosen_file, get_or_404, load, render
 
 router = APIRouter()
 
@@ -48,3 +49,65 @@ def export_one(request: Request, inquiry_id: str):
     inquiry = get_or_404(load(request).inquiries, inquiry_id)
     data = transfer.export_zip(request.app.state.root, inquiry.id)
     return _attachment(data, "application/zip", f"{_filename(inquiry)}.zip")
+
+
+@router.get("/import")
+def show_import(
+    request: Request, added: int | None = None, replaced: int = 0, kept: int = 0
+):
+    return render(request, "import.html", added=added, replaced=replaced, kept=kept)
+
+
+def _preview(request: Request, incoming: Collection, status: int = 200, message: str = ""):
+    """Show what importing would do, and hold exactly that until it is confirmed."""
+    local = load(request)
+    plan = transfer.plan_import(local, incoming)
+    import_id = secrets.token_hex(8)
+    request.app.state.pending_import = (import_id, incoming, plan)  # one at a time
+    titles = transfer.titles_of(incoming, local)
+    records = [incoming.records[i] for i in plan.new]
+    new = [(r.id, r.title, transfer.describe(r, titles)) for r in records]
+    return render(
+        request,
+        "import.html",
+        status,
+        message=message,
+        import_id=import_id,
+        plan=plan,
+        new=new,
+        info=incoming.info,
+    )
+
+
+@router.post("/import")
+async def preview_import(request: Request):
+    upload = chosen_file(await request.form())
+    if not upload:
+        raise transfer.ImportRefused("Choose a zip file first.")
+    try:
+        data = upload.file.read(MAX_ZIP_BYTES + 1)  # read_zip refuses the extra byte
+    finally:
+        upload.file.close()
+    return _preview(request, transfer.read_zip(data))
+
+
+@router.post("/import/apply")
+async def apply_import(request: Request):
+    form = await request.form()
+    pending = request.app.state.pending_import
+    if pending is None:
+        message = "Nothing is waiting to be imported. Choose the zip again."
+        return render(request, "import.html", 409, message=message)
+    import_id, incoming, plan = pending
+    replace = set(form.getlist("replace"))
+    try:
+        if form.get("import_id") != import_id:
+            raise transfer.PlanChanged
+        written = transfer.apply_import(request.app.state.root, incoming, plan, replace)
+    except transfer.PlanChanged:
+        message = "That preview was out of date, so nothing was imported. Check this one."
+        return _preview(request, incoming, 409, message)
+    request.app.state.pending_import = None
+    added, replaced = len(plan.new), len(written) - len(plan.new)
+    kept = len(plan.changed) - replaced
+    return RedirectResponse(f"/import?added={added}&replaced={replaced}&kept={kept}", 303)
