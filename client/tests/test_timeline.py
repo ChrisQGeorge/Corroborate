@@ -1,4 +1,4 @@
-from corroborate.model import Archive, Exhibit, Inquiry, Line, When
+from corroborate.model import Collection, Exhibit, Inquiry, Line, When
 from corroborate.timeline import entries
 
 
@@ -23,7 +23,7 @@ def test_dated_inquiries_in_order_with_their_state():
         inquiry(5, "2009", cites=4),
         inquiry(6),  # undated, so not on the timeline
     ]
-    found = entries(Archive(inquiries={i.id: i for i in records}))
+    found = entries(Collection(inquiries={i.id: i for i in records}))
     assert [(e.title, e.label) for e in found] == [
         ("Inquiry 3", "rests on hypothesis"),
         ("Inquiry 2", "hypothesis"),
@@ -34,5 +34,5 @@ def test_dated_inquiries_in_order_with_their_state():
     assert found[2].where == "Lisbon"
 
 
-def test_empty_archive():
-    assert entries(Archive()) == []
+def test_empty_collection():
+    assert entries(Collection()) == []

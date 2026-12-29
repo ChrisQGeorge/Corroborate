@@ -6,19 +6,19 @@ every walk remembers where it has been, and none recurses (chains can be long).
 
 from collections.abc import Mapping
 
-from .model import Archive, Inquiry, Problem, State
+from .model import Collection, Inquiry, Problem, State
 
 
 def _targets(inquiry: Inquiry) -> list[str]:
     return [exhibit.target for exhibit in inquiry.exhibits]
 
 
-def _reachable(archive: Archive, inquiry_id: str) -> set[str]:
-    """The inquiry and every id it cites at any depth, whether or not the archive has it."""
+def _reachable(collection: Collection, inquiry_id: str) -> set[str]:
+    """The inquiry and every id it cites at any depth, whether or not the collection has it."""
     seen = {inquiry_id}
     todo = [inquiry_id]
     while todo:
-        inquiry = archive.inquiries.get(todo.pop())
+        inquiry = collection.inquiries.get(todo.pop())
         for target in _targets(inquiry) if inquiry else []:
             if target not in seen:
                 seen.add(target)
@@ -48,35 +48,35 @@ def find_cycle(inquiries: Mapping[str, Inquiry]) -> list[str]:
     return []
 
 
-def cited(archive: Archive, inquiry_id: str) -> tuple[set[str], set[str]]:
+def cited(collection: Collection, inquiry_id: str) -> tuple[set[str], set[str]]:
     """(document ids, inquiry ids) cited at any depth that exist, the inquiry itself included."""
-    reach = _reachable(archive, inquiry_id)
-    return reach & archive.documents.keys(), reach & archive.inquiries.keys()
+    reach = _reachable(collection, inquiry_id)
+    return reach & collection.documents.keys(), reach & collection.inquiries.keys()
 
 
-def cited_by(archive: Archive, target_id: str) -> list[str]:
+def cited_by(collection: Collection, target_id: str) -> list[str]:
     """Ids of the inquiries that cite this record directly, ordered by their titles."""
-    citing = [i for i in archive.inquiries.values() if target_id in _targets(i)]
+    citing = [i for i in collection.inquiries.values() if target_id in _targets(i)]
     return [i.id for i in sorted(citing, key=lambda i: (i.title, i.id))]
 
 
-def state_of(archive: Archive, inquiry_id: str) -> State:
-    """KeyError if the archive has no such inquiry."""
-    inquiry = archive.inquiries[inquiry_id]
-    reach = _reachable(archive, inquiry_id)
-    basis = [archive.inquiries[i] for i in sorted(reach - {inquiry_id}) if i in archive.inquiries]
+def state_of(collection: Collection, inquiry_id: str) -> State:
+    """KeyError if the collection has no such inquiry."""
+    inquiry = collection.inquiries[inquiry_id]
+    reach = _reachable(collection, inquiry_id)
+    basis = [collection.inquiries[i] for i in sorted(reach - {inquiry_id}) if i in collection.inquiries]
     return State(
         withdrawn=inquiry.withdrawn,
         gaps=[line.id for line in inquiry.lines if line.is_gap],
         hypotheses=[i.id for i in basis if any(line.is_gap for line in i.lines)],
         withdrawn_basis=[i.id for i in basis if i.withdrawn],
-        missing_basis=sorted(reach - archive.documents.keys() - archive.inquiries.keys()),
+        missing_basis=sorted(reach - collection.documents.keys() - collection.inquiries.keys()),
     )
 
 
-def problems(archive: Archive, inquiry_id: str) -> list[Problem]:
-    """Faults of form in one inquiry. KeyError if the archive has no such inquiry."""
-    inquiry = archive.inquiries[inquiry_id]
+def problems(collection: Collection, inquiry_id: str) -> list[Problem]:
+    """Faults of form in one inquiry. KeyError if the collection has no such inquiry."""
+    inquiry = collection.inquiries[inquiry_id]
     letters = {exhibit.letter for exhibit in inquiry.exhibits}
     found: list[Problem] = []
 
@@ -94,10 +94,10 @@ def problems(archive: Archive, inquiry_id: str) -> list[Problem]:
         name, target = exhibit.letter, exhibit.target
         if name not in used:
             add("unused-exhibit", f"Exhibit {name} is not used by any line.", letter=name)
-        if target not in archive.documents and target not in archive.inquiries:
-            message = f"Exhibit {name} cites {target}, which is not in this archive."
+        if target not in collection.documents and target not in collection.inquiries:
+            message = f"Exhibit {name} cites {target}, which is not in this collection."
             add("missing-target", message, letter=name)
-        cited_inquiry = archive.inquiries.get(target)
+        cited_inquiry = collection.inquiries.get(target)
         if cited_inquiry and not cited_inquiry.conclusion:
             message = f"Exhibit {name} cites “{cited_inquiry.title}”, which has no conclusion."
             add("cited-has-no-conclusion", message, letter=name)
@@ -110,6 +110,6 @@ def problems(archive: Archive, inquiry_id: str) -> list[Problem]:
         if comment.line and comment.line not in line_ids:
             add("orphan-comment", "A comment refers to a line that no longer exists.")
 
-    if any(inquiry_id in _reachable(archive, target) for target in _targets(inquiry)):
+    if any(inquiry_id in _reachable(collection, target) for target in _targets(inquiry)):
         add("cycle", "This inquiry cites itself, directly or through other inquiries.")
     return found
