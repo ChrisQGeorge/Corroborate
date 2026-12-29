@@ -1,5 +1,5 @@
 """Tests against a local fake server with a fake clock. Nothing here leaves the machine."""
-import hashlib, io, tempfile, threading, unittest, zlib
+import hashlib, io, os, sqlite3, tempfile, threading, time, unittest, zlib
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -52,7 +52,8 @@ class IndexerTest(unittest.TestCase):
 
     def open(self):
         return ix.Indexer(self.path, f"http://127.0.0.1:{self.server.server_port}",
-                          clock=lambda: self.server.now, sleep=self.sleep)
+                          clock=lambda: self.server.now, sleep=self.sleep,
+                          mono=lambda: self.server.now)
 
     def run_indexer(self, *priority, **kwargs):
         indexer = self.open()
@@ -105,11 +106,11 @@ class IndexerTest(unittest.TestCase):
                 ix.main(["run", self.path, option])
 
     def test_recheck_adds_a_row_and_export_lists_both(self):
-        self.serve(100, b"old")
-        self.serve(100, b"new")
+        self.serve(100, b"%PDF-old")
+        self.serve(100, b"%PDF-new")
         self.run_indexer(100, limit=1)
         self.run_indexer(100, limit=1, recheck=True)
-        hashes = [hashlib.sha256(b).hexdigest() for b in (b"old", b"new")]
+        hashes = [hashlib.sha256(b).hexdigest() for b in (b"%PDF-old", b"%PDF-new")]
         self.assertEqual([r[2] for r in self.rows()], hashes)
         out = io.StringIO()
         ix.export(self.path, out)
@@ -125,21 +126,18 @@ class IndexerTest(unittest.TestCase):
         self.assertEqual((self.rows(), self.numbers()), ([], [100, 100, 100]))
 
     def test_refusals_back_off_then_stop_and_count_toward_limit(self):
-        for status in (429, 403, 503):
-            self.serve(100, status=status)
-        self.run_indexer(100, limit=2)
-        self.assertEqual(len(self.server.seen), 2)
-        self.server.seen.clear()
-        self.server.replies.clear()
         self.serve(100, status=429)
-        with self.assertRaisesRegex(ix.Stop, "429"):
+        with self.assertRaisesRegex(ix.Stop, "429, request limit"):
+            self.run_indexer(100, limit=1)
+        self.run_indexer(limit=0)
+        with self.assertRaisesRegex(ix.Stop, "429, giving up"):
             self.run_indexer(100)
-        first = self.times()[0]
-        self.assertEqual([t - first for t in self.times()], [0, 60, 360])
+        # the 60 s pause survives the restart, then 60 and 300 as usual
+        self.assertEqual([t - 1000 for t in self.times()], [0, 60, 120, 420])
 
     def test_truncated_body_is_failed_not_hashed_and_retried_next_run(self):
-        self.serve(100, b"half", Content_Length="8")
-        self.serve(100, b"complete")
+        self.serve(100, b"%PDF-half", Content_Length="20")
+        self.serve(100, b"%PDF-complete")
         self.run_indexer(100, limit=1)
         self.run_indexer(limit=1)
         self.assertEqual([r[1] for r in self.rows()], ["failed", "hashed"])
@@ -162,6 +160,82 @@ class IndexerTest(unittest.TestCase):
         for bad in (b"not a pdf", pdf(2) + b"<< /Type /Page >>", pdf(2) + b"\n%%EOF",
                     pdf(2) + b"/Encrypt", b"%PDF-1.7 << /Type /Page >>"):
             self.assertIsNone(ix.count_pages(bad), bad)
+
+    def test_body_that_is_not_a_pdf_stops_without_a_record(self):
+        for body, kind in ((b"\xef\xbb\xbf<!DOCTYPE html>", "application/pdf"), (b"<!-- x --><html>", ""),
+                           (b"Access Denied.", "text/plain"), (b'{"blocked":true}', "application/json")):
+            self.server.replies.clear()
+            self.serve(100, body, Content_Type=kind)
+            with self.assertRaisesRegex(ix.Stop, "web page"):
+                self.run_indexer(100)
+        self.assertEqual(self.rows(), [])
+
+    def test_giving_up_holds_later_runs(self):
+        for status, after, wait in ((429, "86400", 86400), (403, "", ix.HOLD),
+                                    (503, "Fri, 01 Jan 2100 00:00:00 GMT", 10**9)):
+            self.server.replies.clear()
+            self.server.seen.clear()
+            self.serve(100, status=status, Retry_After=after)
+            with self.assertRaisesRegex(ix.Stop, "giving up"):
+                self.run_indexer(100)
+            with self.assertRaisesRegex(ix.Stop, "requests held"):
+                self.run_indexer(100)
+            self.assertEqual(len(self.server.seen), 1)
+            self.server.now += wait + 1000
+
+    def test_export_during_a_run_does_not_block_it(self):
+        self.serve(100, pdf(1))
+        self.serve(101, pdf(1))
+        self.run_indexer(100, limit=1)
+        reader = sqlite3.connect(self.path)
+        rows = reader.execute("SELECT * FROM results")
+        rows.fetchone()  # a read left open
+        self.run_indexer(101, limit=1)
+        reader.close()
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_bad_headers_do_not_block_the_queue(self):
+        self.serve(100, status=302, Location="http://[bad")
+        self.serve(101, b"%PDF-x", Content_Length="abc")
+        with self.assertRaisesRegex(ix.Stop, "100: redirected"):
+            self.run_indexer(100, limit=1)
+        self.run_indexer(101, limit=1, skip=(100,))
+        self.assertEqual(self.numbers(), [100, 101])
+        self.assertEqual([r[:2] for r in self.rows()], [(101, "failed")])
+
+    def test_wall_clock_step_does_not_shorten_the_gap(self):
+        now = [0.0]
+        indexer = ix.Indexer(self.path, clock=lambda: self.server.now, mono=lambda: now[0],
+                             sleep=lambda s: now.__setitem__(0, now[0] + s))
+        indexer.wait_turn()
+        indexer.stamp()
+        self.server.now += 3600
+        indexer.wait_turn()
+        indexer.close()
+        self.assertEqual(now[0], ix.DELAY)
+
+    def test_old_pages_and_hostile_files_give_no_count(self):
+        linear = b"%PDF-1.7\n<< /Linearized 1 >>\n%%EOF\n" + pdf(1)[9:] + b"\n"
+        self.assertEqual(ix.count_pages(linear), 1)
+        self.assertIsNone(ix.count_pages(linear + b"<< /Type /Pages /Count 1 >>\n%%EOF"))
+        content = b"\n9 0 obj\nstream\n<< /Type /Page >>\nendstream"
+        self.assertEqual(ix.count_pages(pdf(2) + content), 2)
+        self.assertIsNone(ix.count_pages(b"%PDF-1.7 /Type /Pages /Count " + b"9" * 5000 + b" /Type /Page"))
+        start = time.monotonic()
+        for unit in (b"/Type /ObjStm ", b"/Type /Pages ", b"/Count 1 ", b"stream\n"):
+            ix.count_pages(b"%PDF-1.7\n" + unit * (131072 // len(unit)) + b"%%EOF")
+        self.assertLess(time.monotonic() - start, 15)
+
+    def test_bad_priority_file_is_one_line_and_hard_link_is_refused(self):
+        file = Path(self.dir.name, "p.txt")
+        for data in ("https://x\n".encode(), "101\n".encode("utf-16")):
+            file.write_bytes(data)
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                ix.main(["run", self.path, "--priority-file", str(file)])
+        self.open().close()
+        os.link(self.path, self.path + "2")
+        with self.assertRaisesRegex(ix.Stop, "hard link"):
+            self.open()
 
 
 if __name__ == "__main__":

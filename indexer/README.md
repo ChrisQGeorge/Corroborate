@@ -12,11 +12,14 @@ later, standard library only, Linux or Windows.
 
 It asks `www.justice.gov` only, one request at a time, at least 10 seconds apart, and
 sends the cookie that the age page's "Yes" button sets. Run it with one database: the
-gap and the lock belong to that file.
+gap and the lock belong to that file, and a new database remembers no earlier request.
 
-It stops and says why on any redirect, on a web page where a file was expected, and
-when 429, 403 or 5xx answers persist. Do not work around a stop. Stopping it at any
-point is safe; run the same command again. `--limit` counts every request.
+It stops and says why on any redirect, on anything but a PDF where a file was expected,
+on 401 or 403, and when 429 or 5xx answers persist. After giving up on a refusal it
+sends nothing for six hours, or longer if the server asks. Do not work around a stop.
+Stopping it at any point is safe; run the same command again. `--limit` counts every
+request. A file that stops every run (a permanent redirect, for example) can be left
+out with `--skip NUMBER`.
 
 Priority files go first, then the data sets from smallest to largest. A file is named
 by its first page, so after a PDF with P pages at number N it queues N+P. This rule,
