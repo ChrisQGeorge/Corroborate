@@ -28,8 +28,12 @@
   {% endmacro %}
   {% macro letter_boxes(name, used) %}
     {% set letters = inquiry.exhibits|map(attribute="letter")|list %}
-    {% for letter in letters %}
-      <label><input type="checkbox" name="{{ name }}" value="{{ letter }}"{% if letter in used %} checked{% endif %}> Exhibit {{ letter }}</label>
+    {% for exhibit in inquiry.exhibits %}
+      {% set letter = exhibit.letter %}
+      {% set cited = collection.documents.get(exhibit.target) or collection.inquiries.get(exhibit.target) %}
+      <label><input type="checkbox" name="{{ name }}" value="{{ letter }}"{% if letter in used %} checked{% endif %}> Exhibit {{ letter }}:
+        {{ cited.title if cited else exhibit.target }}
+        {% if exhibit.part %}<span class="muted">({{ exhibit.part|truncate(60) }})</span>{% endif %}</label>
     {% endfor %}
     {% for letter in used|unique if letter not in letters %}
       <label><input type="checkbox" name="{{ name }}" value="{{ letter }}" checked> Exhibit {{ letter }} (does not exist)</label>

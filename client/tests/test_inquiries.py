@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from corroborate import store
-from corroborate.model import Document, Inquiry
+from corroborate.model import Document, Exhibit, Inquiry
 from corroborate.web.app import create_app
 
 PORT = 8765
@@ -240,3 +240,10 @@ def test_only_a_stale_page_offers_to_reload(client):
     assert refused.status_code == 400 and "Reload the page" not in refused.text
     stale = client.post(f"/inquiries/{FIRST}", data={**token, "version": "old"})
     assert stale.status_code == 409 and "Reload the page" in stale.text
+
+
+def test_tick_boxes_say_which_exhibit_they_mean(client, tmp_path):
+    exhibit = Exhibit(letter="A", target=DOC, part="page 2")
+    store.save_record(tmp_path, Inquiry(id="inq-3333333333333333", title="Citer", exhibits=[exhibit]))
+    editor = client.get("/inquiries/inq-3333333333333333/edit").text
+    assert "Exhibit A:\n        Flight log" in editor and "(page 2)" in editor
