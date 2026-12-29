@@ -46,7 +46,9 @@ LABELS = {
 
 def _error_pages(app: FastAPI) -> None:
     def show(request: Request, status: int, message: str) -> Response:
-        return render(request, "error.html", status, message=message, back=own_page(request))
+        # Reloading throws away typed text, so it is only offered when the page is out of date.
+        back = own_page(request) if status == 409 else ""
+        return render(request, "error.html", status, message=message, back=back)
 
     @app.exception_handler(HTTPException)
     async def http_error(request, error):
