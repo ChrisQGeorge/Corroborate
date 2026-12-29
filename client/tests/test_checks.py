@@ -93,7 +93,9 @@ def test_cycle_of_one_and_of_three():
     assert codes(alone, 1) == ["cycle"]
 
     # 4 leads into the ring but is not part of it.
-    ring = collection(inquiry(4, iid(1)), inquiry(1, iid(2)), inquiry(2, iid(3)), inquiry(3, iid(1)))
+    ring = collection(
+        inquiry(4, iid(1)), inquiry(1, iid(2)), inquiry(2, iid(3)), inquiry(3, iid(1))
+    )
     assert find_cycle(ring.inquiries) == [iid(1), iid(2), iid(3)]
     assert "cycle" in codes(ring, 1)
     assert "cycle" not in codes(ring, 4)

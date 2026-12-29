@@ -64,7 +64,8 @@ def state_of(collection: Collection, inquiry_id: str) -> State:
     """KeyError if the collection has no such inquiry."""
     inquiry = collection.inquiries[inquiry_id]
     reach = _reachable(collection, inquiry_id)
-    basis = [collection.inquiries[i] for i in sorted(reach - {inquiry_id}) if i in collection.inquiries]
+    others = sorted(reach - {inquiry_id})
+    basis = [collection.inquiries[i] for i in others if i in collection.inquiries]
     return State(
         withdrawn=inquiry.withdrawn,
         gaps=[line.id for line in inquiry.lines if line.is_gap],
