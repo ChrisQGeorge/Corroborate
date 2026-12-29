@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Reviews: {{ inquiry.title }} - Corroborate{% endblock %}
+{% block content %}
+  <h1>Reviews and signatures</h1>
+  <p><a href="/inquiries/{{ inquiry.id }}">{{ inquiry.title }}</a></p>
+  {% if signed %}<p class="note">Signed: {{ signed }}. It is included when you export.</p>{% endif %}
+
+  <h2>Signed already</h2>
+  <ul>
+    {% for kind, key, current in statements %}
+      <li>{{ kind }}, key {{ key }}: {{ "this version" if current else "an older version" }}</li>
+    {% else %}
+      <li class="muted">Nothing yet.</li>
+    {% endfor %}
+  </ul>
+  {% for name in bad %}<p class="warning">Bad signature file: {{ name }}</p>{% endfor %}
+
+  {% if problem %}
+    <p class="warning">This cannot be signed yet. {{ problem }}</p>
+  {% else %}
+    <h2>What a signature covers</h2>
+    <p class="muted">Read these first. Changing any of them voids the signature.</p>
+    <ul>
+      {% for link, title, sha in covered %}
+        <li><a href="{{ link }}">{{ title }}</a><div class="muted">SHA-256: {{ sha }}</div></li>
+      {% endfor %}
+    </ul>
+
+    <h2>Sign</h2>
+    {% if has_key %}
+      <p class="muted">To add gap lines when sending back: sign the send-back first, then add the lines and export.</p>
+      <form method="post" action="/inquiries/{{ inquiry.id }}/reviews">
+        {% include "_token.html" %}
+        <input type="hidden" name="reviewed" value="{{ reviewed }}">
+        {% if submissions %}
+          <label>Submission to decide on
+            <select name="submission">
+              {% for id, key in submissions %}<option value="{{ id }}">from key {{ key }} ({{ id[:16] }})</option>{% endfor %}
+            </select>
+          </label>
+        {% endif %}
+        <label>Passphrase of your key <input type="password" name="passphrase" autocomplete="off" required></label>
+        <button name="action" value="submit">Submit</button>
+        <button name="action" value="approve">Approve</button>
+        <button name="action" value="send-back">Send back</button>
+      </form>
+    {% else %}
+      <p class="note">You have no key yet. Run <code>corroborate keygen</code> in a terminal, then reload.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}

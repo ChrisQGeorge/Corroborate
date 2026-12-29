@@ -4,6 +4,7 @@
 {% block content %}
   <h1>{{ inquiry.title }}</h1>
   <p><a href="/inquiries/{{ inquiry.id }}/edit">Edit</a>
+    <a href="/inquiries/{{ inquiry.id }}/reviews">Reviews and signatures</a>
     <a href="/inquiries/{{ inquiry.id }}/export.md">Download export.md</a>
     <a href="/inquiries/{{ inquiry.id }}/export.zip">Download export.zip</a></p>
   {% include "_status.html" %}

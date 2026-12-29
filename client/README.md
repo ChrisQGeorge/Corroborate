@@ -245,7 +245,8 @@ public = "PASTE 64 CHARACTERS HERE"
 label = "a private note, never published"
 ```
 
-**Then**, with signing done in a terminal:
+**Then**, with signing done in the app (open the inquiry, choose **Reviews and signatures**) or in a
+terminal:
 
 1. The author runs `corroborate sign submit INQUIRY_ID --collection FOLDER`, then exports the zip from
    the app and sends it. The id is in the page's address (`inq-...`).

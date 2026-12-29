@@ -298,6 +298,38 @@ def test_commands_without_a_network(world, monkeypatch, capsys):
     assert cli.main(["site", *where, *trust, *out]) == 0
 
 
+def test_signing_in_the_browser(world):
+    app = create_app(world.root, PORT)
+    app.state.key = world.tmp / "no-key"
+    client = TestClient(app, base_url=OWN, headers={"origin": OWN})
+    url = f"/inquiries/{world.base.id}/reviews"
+    assert "corroborate keygen" in client.get(url).text
+    assert url in client.get(f"/inquiries/{world.base.id}").text
+
+    def post(name, action, **fields):
+        app.state.key = world.key_folder / f"{name}.pem"
+        page = client.get(url).text
+        shown = re.search('name="reviewed" value="([0-9a-f]+)"', page)[1]
+        form = {"token": app.state.token, "action": action, "passphrase": PASS, "reviewed": shown}
+        return client.post(url, data={**form, **fields}, follow_redirects=False)
+
+    assert post("author", "submit").status_code == 303
+    assert post("ann", "approve").status_code == 303
+    assert post("ben", "send-back").status_code == 303
+    assert world.reason(world.base) == "sent back"
+    assert "send-back, key" in client.get(url).text
+
+    wrong = post("ann", "approve", passphrase="not the passphrase")
+    assert wrong.status_code == 400 and "Wrong passphrase." in wrong.text
+    assert "not the passphrase" not in wrong.text
+    before = sorted((world.root / "signatures").rglob("*.sig"))
+    assert post("ann", "approve", reviewed="0" * 64).status_code == 409
+    assert post("ann", "approve", token="wrong").status_code == 403
+    client.headers["origin"] = "http://evil.example"
+    assert post("ann", "approve").status_code == 403
+    assert sorted((world.root / "signatures").rglob("*.sig")) == before
+
+
 def test_import_page_offers_new_signatures_alone(world):
     copy = world.tmp / "copy"
     shutil.copytree(world.root, copy)
