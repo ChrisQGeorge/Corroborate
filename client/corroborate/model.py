@@ -281,6 +281,14 @@ class Problem(Strict):
     message: str
 
 
+class TimelineEntry(Strict):
+    inquiry_id: str
+    title: str
+    when: When
+    where: str
+    label: Label
+
+
 def new_id(kind: Literal["doc", "inq", "ln", "cm"]) -> str:
     return f"{kind}-{secrets.token_hex(8 if kind in ('doc', 'inq') else 4)}"
 

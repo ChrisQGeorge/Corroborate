@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartParser
 
 from corroborate import store
-from corroborate.web import documents, inquiries, security
+from corroborate.web import documents, inquiries, security, views
 from corroborate.web.common import render
 
 # FastAPI can export telemetry, and an environment variable can switch that on.
@@ -81,7 +81,7 @@ def create_app(root: Path, port: int) -> FastAPI:
     app.state.pending_import = None
     security.install(app)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
-    for router in (documents.router, inquiries.router):
+    for router in (documents.router, inquiries.router, views.router):
         app.include_router(router)
     _error_pages(app)
     return app
