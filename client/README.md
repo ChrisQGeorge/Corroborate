@@ -199,18 +199,12 @@ corroborate site --collection FOLDER --out SITE
 
 Run it the same way as the app (for example `uv run --locked corroborate site ...`).
 
-The site holds **only published inquiries** and the documents they cite. There is no way to approve an
-inquiry yet, so without `--preview` the site is empty. `--preview` shows everything instead, reviewed or not, with a warning on every page: it may
+The site holds **only published inquiries** ([below](#signatures-and-approvals)) and the documents
+they cite. `--preview` shows everything instead, reviewed or not, with a warning on every page: it may
 accuse someone or name a victim, so **do not publish a preview**.
 
-Without `--preview`, `site` reads a trust list from `~/.corroborate/trust.toml`, or from `--trust FILE`:
-who may approve, and the site's title and licence. It must be outside the collection.
-
-```
-format = 1
-title = "Name of this site"
-licence = "CC0-1.0"
-```
+`site` and `check` read the trust list from `~/.corroborate/trust.toml`, or from `--trust FILE`. A
+preview made with a trust list also says why each inquiry would be left out.
 
 `SITE` must be a new or empty folder, or one an earlier run made. A later run replaces the files it
 wrote and leaves any other file alone. The files are replaced one at a time, so a visitor during a
@@ -225,10 +219,87 @@ Content-Security-Policy: frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 ```
 
+## Signatures and approvals
+
+People have no accounts, names or email here. **A person is a key.** Signatures are Ed25519, made with
+the [`cryptography`](https://cryptography.io) library, and are small text files in the collection
+(`signatures/`; see [FORMAT.md](FORMAT.md)). They travel with every export and import.
+
+**Once, make your key:**
+
+```
+corroborate keygen
+```
+
+It asks for a passphrase (8 characters or more), writes the encrypted private key to
+`~/.corroborate/key.pem` (or `--key FILE`, which `sign` takes too) and prints your public key. Give the public key to whoever runs a site. Never
+give anyone the private key or the passphrase. Neither can be recovered.
+
+**The people who run a site** keep their own list of who may approve, `~/.corroborate/trust.toml`,
+outside every collection:
+
+```
+format = 1
+title = "Name of this site"
+licence = "CC0-1.0"
+
+[[key]]
+public = "PASTE 64 CHARACTERS HERE"
+label = "a private note, never published"
+```
+
+**Then**, in a terminal:
+
+1. The author runs `corroborate sign submit INQUIRY_ID --collection FOLDER`, then exports the zip from
+   the app and sends it. The id is in the page's address (`inq-...`).
+2. A reviewer imports it, reads it and its sources, runs `corroborate sign approve ...` or
+   `corroborate sign send-back ...`, then exports and returns it. To add gap lines, **sign the
+   send-back first**, then add them.
+3. The site runner imports the returned zips and runs `corroborate site`.
+
+`corroborate check --collection FOLDER` says what would be published and why not (exit code 0: all of
+it, 1: not all, 2: could not check).
+
+**An inquiry is published when all of this is true:**
+
+- two different keys on the trust list approved the same submission of it, and neither of them ever
+  submitted it;
+- no key on the trust list sent back this content (saving it again with nothing changed does not
+  get past a send-back);
+- every inquiry it cites, at any depth, is published too;
+- none of its signature files is damaged or unexpected.
+
+An approval covers the exact bytes of the inquiry **and of everything it cites**. Changing any of
+them, even only saving again, voids it. Removing a key from the trust list removes its
+approvals and its send-backs at the next run of `corroborate site`. A file edited by hand must be
+saved once in the app before it can be signed.
+
+### What is not protected
+
+- **One person can make several keys**, and so approve their own work. Only the care of whoever writes
+  the trust list guards against that.
+- **Nothing shows who wrote a text.** If the real author's submission is left out, the author can
+  approve somebody else's copy of it.
+- **There is no clock.** Putting an old approved version back makes its approvals count again. A
+  send-back that never reaches a site cannot block anything there.
+- Any change, including **withdrawing**, takes the inquiry and everything citing it off the site until
+  it is approved again. The site cannot say "withdrawn" until that version has two approvals.
+- One trusted reviewer can block any inquiry.
+- Anyone can submit a copy of your inquiry. Approvers then have to choose a submission
+  (`--submission`), and approvals split between two do not add up.
+- A changed version, however small the change, needs new approvals but is free of earlier send-backs.
+- The download does not carry send-backs, so a site built from it by someone else does not see them.
+- Approval means two people looked. It does not mean the inquiry is true.
+- A copy of your key file can be attacked by guessing the passphrase (about half a second a
+  guess on one processor core, faster on special hardware), so choose a long one. Software
+  on your computer that can read what you type can take both. Windows does not apply the private file
+  permissions, and Windows has not been tested for this.
+- A web page cannot forbid being framed by itself: set the header above on your web server.
+
 ## What it does not do
 
-- No accounts, approvals, signatures, and no server that receives anything. Nothing is shared unless you
-  send a file or put a website made from it online.
+- No accounts, and no server that receives anything. Nothing is shared unless you send a file or put a
+  website made from it online.
 - It does not check that anything is **true**. It checks form: exhibits that are used but missing,
   unused, or pointing at something not in the collection; no conclusion, here or in a cited inquiry;
   comments on a deleted line; open gaps; circles.

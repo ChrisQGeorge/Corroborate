@@ -1,12 +1,15 @@
+import base64
+import getpass
 import io
 import re
 import shutil
+import socket
 import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
 
-from corroborate import review, signing, site, store, transfer
+from corroborate import cli, review, signing, site, store, transfer
 from corroborate.model import Document, Exhibit, Inquiry, new_id
 from corroborate.web.app import create_app
 
@@ -266,6 +269,36 @@ def test_no_signatures_no_new_entries_and_no_key_material(world):
     assert len([n for n in names() if n.startswith("signatures")]) == 3
 
 
+def test_commands_without_a_network(world, monkeypatch, capsys):
+    def no_network(*args, **kwargs):
+        raise AssertionError("network used")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: PASS)
+    key = world.tmp / "keys" / "key.pem"
+    assert cli.main(["keygen", "--key", str(key)]) == 0
+    public = re.search('public = "([0-9a-f]{64})"', capsys.readouterr().out)[1]
+    assert public == signing.public_hex(signing.load_key(key, PASS))
+    assert cli.main(["keygen", "--key", str(key)]) == 1
+
+    where = ["--collection", str(world.root)]
+    sign = ["sign", "submit", world.base.id, *where, "--key", str(key)]
+    assert cli.main(sign) == 0
+    assert f"documents/{world.doc.id}.toml  Paper" in capsys.readouterr().out
+    trust = ["--trust", str(world.trust_path)]
+    assert cli.main(["check", world.base.id, *where, *trust]) == 1
+    assert "needs 2 more" in capsys.readouterr().out
+    for name in ("ann", "ben"):
+        world.sign(name, "approve", world.base)
+    assert cli.main(["check", world.base.id, *where, *trust]) == 0
+    assert world.public("ann")[:16] in capsys.readouterr().out
+    assert cli.main(["check", "inq-0000000000000000", *where, *trust]) == 2
+    assert cli.main(["check", *where, "--trust", str(world.tmp / "none")]) == 2
+    out = ["--out", str(world.tmp / "site")]
+    assert cli.main(["site", *where, *trust, *out]) == 0
+
+
 def test_import_page_offers_new_signatures_alone(world):
     copy = world.tmp / "copy"
     shutil.copytree(world.root, copy)
@@ -303,6 +336,39 @@ def test_download_keeps_earlier_authors(world):
     assert world.public("eve") in {signing.read_statement(d).key for d in data}
 
 
+@pytest.mark.parametrize("command", ["check", "site"])
+def test_hostile_collection_cannot_drive_the_terminal(world, capsys, command):
+    bad = world.root / "inquiries" / f"inq-{'0' * 16}.toml"
+    bad.write_text(f'id = "{bad.stem}"\ntitle = "t"\n"\\u001b[2K\\rpublished" = 1\n')
+    args = [command, "--collection", str(world.root), "--trust", str(world.trust_path)]
+    if command == "site":
+        args += ["--out", str(world.tmp / "out")]
+    cli.main(args)
+    shown = capsys.readouterr()
+    assert "published" in shown.err
+    assert "\x1b" not in shown.out + shown.err and "\r" not in shown.out + shown.err
+
+
+def test_key_file_is_slow_to_guess(tmp_path):
+    signing.create_key(tmp_path / "key", PASS)
+    text = (tmp_path / "key").read_text("utf-8")
+    blob = base64.b64decode("".join(text.splitlines()[1:-1]))
+    assert b"bcrypt" in blob and signing.KDF_ROUNDS.to_bytes(4, "big") in blob
+    assert signing.KDF_ROUNDS >= 50
+
+
+@pytest.mark.parametrize("bad", ["\u202e", "\u2066"])
+def test_direction_overrides_are_refused(bad):
+    with pytest.raises(ValueError):
+        Document(id=new_id("doc"), title=f"a{bad}b")
+
+
+def test_url_cannot_hide_the_host_behind_a_name():
+    with pytest.raises(ValueError):
+        Document(id=new_id("doc"), title="t", url="https://real.example@other.example/x")
+    Document(id=new_id("doc"), title="t", url="https://example.org/@name?to=a@b")
+
+
 def test_preview_will_not_replace_a_published_site(world):
     out = world.tmp / "out"
     site.build(world.root, out, world.trust_path, False)
@@ -332,3 +398,10 @@ def test_ds_store_does_not_unpublish(world):
     world.approve(world.base)
     (world.root / "signatures" / world.base.id / ".DS_Store").write_bytes(b"x")
     assert not world.reason(world.base)
+
+
+def test_sign_shows_what_it_signs_and_asks_for_no_passphrase_without_a_key(world, capsys):
+    missing = ["--key", str(world.tmp / "none")]
+    where = ["--collection", str(world.root)]
+    assert cli.main(["sign", "submit", world.base.id, *where, *missing]) == 1
+    assert "corroborate keygen" in capsys.readouterr().err
