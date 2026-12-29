@@ -10,8 +10,11 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, Field
 
 from . import checks, signing, store
-from .model import Collection, Short, Strict, Title
+from .model import INQUIRY_ID, Collection, Short, Strict, Title
 from .store import StoreError, explain
+
+NEEDED = 2  # approvals, from keys that did not submit the inquiry
+
 
 def _public_key(text: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", text):
@@ -187,6 +190,77 @@ def add_statement(
         return name
 
 
+@dataclass
+class Verdict:
+    """Why an inquiry is not published ("" = it is), and what counts towards publishing it."""
+
+    reason: str = ""
+    approvers: list[str] = field(default_factory=list)
+    statements: dict[str, bytes] = field(default_factory=dict)
+
+
+def _judge(root: Path, collection: Collection, inquiry_id: str, trusted: set, hashes) -> Verdict:
+    """The rules for one inquiry, before looking at whether what it cites is published."""
+    found, bad = statements(root, inquiry_id)
+    if bad:
+        return Verdict(f"bad signature file: {', '.join(bad)}")
+    if not found:
+        return Verdict("no submission")
+    try:
+        records = reviewed(root, collection, inquiry_id, hashes)
+    except StoreError as error:
+        return Verdict(str(error))
+    if sent_back(collection, records, found) & trusted:
+        return Verdict("sent back")
+    now = {name: s for name, s in found.items() if s.records == records}
+    submits = _submissions(found)
+    authors = {s.key for s in submits.values()}  # of any version
+    current = sorted(i for i, s in submits.items() if s.records == records)
+    if not current:
+        return Verdict("no submission of the current content")
+
+    def approvals(submission: str) -> dict[str, str]:  # key -> file, one per key
+        return {
+            s.key: name
+            for name, s in now.items()
+            if s.kind == "approve" and s.submission == submission and s.key in trusted - authors
+        }
+
+    best = max(current, key=lambda i: len(approvals(i)))
+    counted = approvals(best)
+    if len(counted) < NEEDED:
+        return Verdict(f"needs {NEEDED - len(counted)} more approval(s)", sorted(counted))
+    # Every submission naming only these files goes too, so that whoever imports the download
+    # still knows who the authors are. Others could name files that are not published.
+    older = [n for n, s in found.items() if s.kind == "submit" and s.records.keys() <= records.keys()]
+    used = older + list(counted.values())
+    return Verdict("", sorted(counted), {name: found[name].data for name in used})
+
+
+def judge(root: Path, collection: Collection, trust: Trust) -> dict[str, Verdict]:
+    """The one place that decides what is published: a verdict for every inquiry."""
+    trusted = {k.public for k in trust.key}
+    hashes: dict[str, str] = {}
+    verdicts = {i: _judge(root, collection, i, trusted, hashes) for i in collection.inquiries}
+    # An inquiry citing an unpublished one is not published either, at any depth. Repeat until
+    # nothing changes; each round removes at least one, so a citation circle cannot hang it.
+    while True:
+        held = {i for i, v in verdicts.items() if v.reason}
+        waiting = {}
+        for inquiry_id in verdicts.keys() - held:
+            cited = {e.target for e in collection.inquiries[inquiry_id].exhibits}
+            if blockers := sorted(t for t in cited & held if re.fullmatch(INQUIRY_ID, t)):
+                waiting[inquiry_id] = blockers
+        if not waiting:
+            return verdicts
+        for inquiry_id, blockers in waiting.items():
+            verdicts[inquiry_id].reason = f"waiting on {', '.join(blockers)}"
+
+
 def publication(root: Path, collection: Collection, trust: Trust) -> Publication:
-    """Statements are not counted yet, so nothing is published."""
-    return Publication()
+    published = Publication()
+    for inquiry_id, verdict in judge(root, collection, trust).items():
+        if not verdict.reason:
+            published.approvers[inquiry_id] = verdict.approvers
+            published.statements.update(verdict.statements)
+    return published

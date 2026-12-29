@@ -157,6 +157,9 @@ def build(root: Path, out: Path, trust_path: Path, preview: bool) -> list[str]:
     reasons = {}
     if preview:
         published = review.Publication()
+        if trust_path.is_file():  # with a trust list, say what publishing would leave out
+            verdicts = review.judge(root, collection, review.load_trust(trust_path, root))
+            reasons = {i: v.reason for i, v in verdicts.items() if v.reason}
         shown = collection.model_copy(update={"errors": []})
     else:
         trust = review.load_trust(trust_path, root)
