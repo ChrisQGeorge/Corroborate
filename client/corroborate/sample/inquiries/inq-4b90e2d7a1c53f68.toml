@@ -1,0 +1,105 @@
+id = "inq-4b90e2d7a1c53f68"
+revision = 1
+updated = ""
+title = "When was the photo of the house taken?"
+note = "Retold from RAINBOLT's video \"finding the epstein files\" (https://www.youtube.com/watch?v=iaQ0cFrpn-Y), working from its auto-generated transcript and description. Not checked against the sources."
+conclusion = "Probably between 21 and 23 December 2006, on a trip to Sao Paulo. This is likely but not proven: the flight log might not include every trip."
+withdrawn = false
+where = "Sao Paulo, Brazil"
+
+[when]
+start = "2006-12-21"
+end = "2006-12-23"
+
+[[exhibits]]
+letter = "A"
+target = "doc-19f6c2ab8d40e7c5"
+part = "PDF pages 32-46: the pool and the building behind it."
+
+[[exhibits]]
+letter = "B"
+target = "doc-2e8b51d7c04a9f63"
+part = "The preview of the pool photo and its label, Brazil, 12/06."
+
+[[exhibits]]
+letter = "C"
+target = "doc-e31a7b5d0c6f4982"
+part = "The December 2006 entries. The exact page is still to be found."
+
+[[lines]]
+id = "ln-3a91c401"
+question = "What do you see in Exhibit A?"
+answer = "A pool at a house."
+exhibits = [
+    "A",
+]
+
+[[lines]]
+id = "ln-3a91c402"
+question = "What do you see in Exhibit B?"
+answer = "The same pool, labeled Brazil, 12/06."
+exhibits = [
+    "B",
+]
+
+[[lines]]
+id = "ln-3a91c403"
+question = "Do they show the same house?"
+answer = "Yes. The pool and the building behind it match."
+exhibits = [
+    "A",
+    "B",
+]
+
+[[lines]]
+id = "ln-3a91c404"
+question = "Does Jeffrey Epstein appear in Exhibit A?"
+answer = "Yes."
+exhibits = [
+    "A",
+]
+
+[[lines]]
+id = "ln-3a91c405"
+question = "Does his name appear in Exhibit C?"
+answer = "Yes."
+exhibits = [
+    "C",
+]
+
+[[lines]]
+id = "ln-3a91c406"
+question = "What trips to Brazil does Exhibit C show that month?"
+answer = "One: Sao Paulo, December 21 to 23."
+exhibits = [
+    "C",
+]
+
+[[lines]]
+id = "ln-3a91c407"
+question = "Does this prove the photo was taken on that trip?"
+answer = "No. The log might not include every trip he took."
+exhibits = [
+    "C",
+]
+
+[[lines]]
+id = "ln-3a91c408"
+question = "Is it likely?"
+answer = "Yes. It is the only known trip that fits the label."
+exhibits = [
+    "B",
+    "C",
+]
+
+[[comments]]
+id = "cm-6f02b101"
+line = "ln-3a91c404"
+by = "Reviewer"
+text = "This question was added by the reviewer."
+
+[[comments]]
+id = "cm-6f02b102"
+line = "ln-3a91c405"
+by = "Reviewer"
+text = "This question was added by the reviewer."
