@@ -49,7 +49,7 @@ def test_stale_save_is_refused(root):
 def test_broken_files_are_listed_and_never_overwritten(root):
     bad = {
         f"documents/{DOC}.toml": b"not = [toml",
-        "documents/CON.toml": b"",
+        "documents/not-an-id.toml": b"",
         "documents/doc-aaaaaaaaaaaaaaaa.toml": f'id = "{DOC}"\ntitle = "t"'.encode(),
         "documents/doc-bbbbbbbbbbbbbbbb.toml": b"#" * (model.MAX_FILE_BYTES + 1),
         "inquiries/inq-cccccccccccccccc.toml": b"a = " + b"[" * 100_000,
@@ -58,7 +58,7 @@ def test_broken_files_are_listed_and_never_overwritten(root):
     }
     for name, data in bad.items():
         (root / name).write_bytes(data)
-    (root / "documents" / "notes.txt").write_text("ignored")
+    (root / "documents" / "notes.txt").write_text("ignored", encoding="utf-8")
     collection = store.load_collection(root)
     assert sorted(e.file for e in collection.errors) == sorted(bad)
     assert not collection.documents and not collection.inquiries
@@ -84,7 +84,7 @@ def test_windows_line_endings_and_byte_order_mark_are_accepted():
 @pytest.mark.skipif(os.name == "nt", reason="making links needs extra rights on Windows")
 def test_links_are_not_followed(root, tmp_path):
     outside = tmp_path / "outside.toml"
-    outside.write_text(f'id = "{DOC}"\ntitle = "t"')
+    outside.write_text(f'id = "{DOC}"\ntitle = "t"', encoding="utf-8")
     (root / "documents" / f"{DOC}.toml").symlink_to(outside)
     assert not store.load_collection(root).documents
     with pytest.raises(store.StaleError):
@@ -122,7 +122,7 @@ def test_records_that_could_not_be_reloaded_are_not_written(root):
 
 @pytest.mark.parametrize("info", ["format = 2\nnew_key = 1", "format = 0", "bad ="])
 def test_unusable_collection_file(root, info):
-    (root / "collection.toml").write_text(info)
+    (root / "collection.toml").write_text(info, encoding="utf-8")
     with pytest.raises(store.StoreError, match="collection.toml"):
         store.load_collection(root)
 
@@ -131,7 +131,7 @@ def test_only_new_or_empty_folders_are_used(root, tmp_path):
     store.init_collection(root, "other")
     assert store.load_collection(root).info.title == "Test"
     (tmp_path / "full").mkdir()
-    (tmp_path / "full" / "file").write_text("x")
+    (tmp_path / "full" / "file").write_text("x", encoding="utf-8")
     for start in [store.init_collection, store.copy_sample]:
         with pytest.raises(store.StoreError):
             start(tmp_path / "full")

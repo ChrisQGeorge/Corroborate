@@ -64,6 +64,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"corroborate: {error}", file=sys.stderr)
         return 1
 
+    # A Windows pipe or log file may not hold every character of a folder name.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}/"
     print(f"Collection: {root}\nOpen {url} (Ctrl+C to stop)", flush=True)

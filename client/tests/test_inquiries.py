@@ -108,7 +108,7 @@ def test_list_and_create(client):
 
 
 def test_broken_file_is_listed(client):
-    (client.app.state.root / "inquiries" / f"inq-{'9' * 16}.toml").write_text("not = = toml")
+    (client.app.state.root / "inquiries" / f"inq-{'9' * 16}.toml").write_text("not = = toml", encoding="utf-8")
     assert "could not be loaded" in client.get("/").text
 
 

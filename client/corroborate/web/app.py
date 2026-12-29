@@ -1,5 +1,6 @@
 """Builds the web application: protections, static files, pages and error pages."""
 
+import mimetypes
 import secrets
 from pathlib import Path
 
@@ -23,6 +24,9 @@ NO_TELEMETRY = dict.fromkeys(
 
 # Keep uploads in memory: past 1 MiB, Starlette would write them to a temporary file.
 MultiPartParser.spool_max_size = security.MAX_BODY_BYTES
+
+# Some Windows registries call .css plain text, and with nosniff the browser then ignores it.
+mimetypes.add_type("text/css", ".css")
 
 
 def create_app(root: Path, port: int) -> FastAPI:
