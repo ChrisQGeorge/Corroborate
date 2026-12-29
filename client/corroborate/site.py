@@ -5,12 +5,13 @@ and load nothing from elsewhere.
 """
 
 import re
+import sys
 from pathlib import Path
 
 import jinja2
 
 from . import checks, review, store, timeline, transfer
-from .model import DOCUMENT_ID, INQUIRY_ID, Collection, CollectionInfo, by_title
+from .model import DOCUMENT_ID, INQUIRY_ID, Collection, CollectionInfo, by_title, printable
 
 _HERE = Path(__file__).parent
 # The second folder is for _badge.html and _status.html, which the app also uses.
@@ -139,3 +140,28 @@ def _replace(out: Path, old: list[str], pages: dict[str, bytes]) -> None:
         store._write(out / name, content)
         (out / name).chmod(0o644)  # _write makes private files; a web server has to read these
     write_list(pages)
+
+
+def build(root: Path, out: Path, trust_path: Path, preview: bool) -> list[str]:
+    """Write the site and return the names of its files.
+
+    preview shows everything, reviewed or not, with a warning on every page.
+    """
+    old = _old_files(root, out)
+    index = out / "index.html"
+    if preview and index.is_file() and b'content="noindex"' not in index.read_bytes():
+        raise store.StoreError(f"{out} holds a published site. Put the preview in another folder.")
+    collection = store.load_collection(root)
+    for error in collection.errors:
+        print(printable(f"Left out: {error.file}: {error.message}"), file=sys.stderr)
+    reasons = {}
+    if preview:
+        published = review.Publication()
+        shown = collection.model_copy(update={"errors": []})
+    else:
+        trust = review.load_trust(trust_path, root)
+        published = review.publication(root, collection, trust)
+        shown = _visible(collection, published, trust)
+    pages = _pages(shown, published, preview, reasons)  # all in memory before anything is touched
+    _replace(out, old, pages)
+    return sorted(pages)

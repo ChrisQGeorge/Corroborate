@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
-from corroborate import store
+from corroborate import public_cli, store
 from corroborate.model import printable
 from corroborate.web.app import create_app
 
@@ -49,8 +49,12 @@ def _open_collection(folder: Path | None, sample: bool) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in public_cli.COMMANDS:
+        return public_cli.main(argv)
     description = "Connect documents and record why."
-    parser = argparse.ArgumentParser(prog="corroborate", description=description)
+    others = "To write a website: corroborate site (add --help)."
+    parser = argparse.ArgumentParser(prog="corroborate", description=description, epilog=others)
     help_text = "collection folder (default: in your home folder)"
     parser.add_argument("--collection", type=Path, help=help_text)
     parser.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: {DEFAULT_PORT})")
