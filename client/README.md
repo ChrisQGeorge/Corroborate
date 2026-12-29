@@ -20,7 +20,7 @@ Three things are needed: [uv](https://docs.astral.sh/uv/) (it fetches Python if 
 terminal (PowerShell on Windows):
 
 ```
-uvx --from "git+https://github.com/ChrisQGeorge/Corroborate@client-ai-assisted#subdirectory=client" corroborate
+uvx --from "git+https://github.com/ChrisQGeorge/Corroborate@public-ai-assisted#subdirectory=client" corroborate
 ```
 
 Your browser opens on the app. Keep the terminal open while using it, and press Ctrl+C there to
@@ -54,7 +54,7 @@ The first two run a script from the internet; read that page first if that conce
 **Checked install:**
 
 ```
-git clone --branch client-ai-assisted https://github.com/ChrisQGeorge/Corroborate
+git clone --branch public-ai-assisted https://github.com/ChrisQGeorge/Corroborate
 cd Corroborate/client
 uv sync --locked
 uv run --locked corroborate
@@ -248,7 +248,8 @@ public = "PASTE 64 CHARACTERS HERE"
 label = "a private note, never published"
 ```
 
-**Then**, in a terminal:
+**Then**, with signing done in the app (open the inquiry, choose **Reviews and signatures**) or in a
+terminal:
 
 1. The author runs `corroborate sign submit INQUIRY_ID --collection FOLDER`, then exports the zip from
    the app and sends it. The id is in the page's address (`inq-...`).
