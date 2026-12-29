@@ -1,14 +1,26 @@
 """Inquiry pages: the list, the read view and the editor.
 
-Each form on the editor changes one thing. It carries the revision the page was built
-from, so a save from an out-of-date page is refused instead of overwriting.
+The editor is one form. Every button on it saves everything on the page and some also do
+one more thing, so no button can throw away what was typed elsewhere. The form carries the
+version of the inquiry it was built from, so an out-of-date page cannot overwrite.
 """
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from starlette.datastructures import FormData
 
 from corroborate import checks, store
-from corroborate.model import Comment, Exhibit, Inquiry, Line, When, new_id, next_letter
+from corroborate.model import (
+    Collection,
+    Comment,
+    Exhibit,
+    Inquiry,
+    Line,
+    When,
+    by_title,
+    new_id,
+    next_letter,
+)
 from corroborate.web.common import get_or_404, load, render
 
 router = APIRouter()
@@ -17,8 +29,10 @@ router = APIRouter()
 @router.get("/")
 def home(request: Request):
     collection = load(request)
-    ordered = sorted(collection.inquiries.values(), key=lambda i: (i.title.lower(), i.id))
-    listed = [(i, checks.state_of(collection, i.id).label) for i in ordered]
+    listed = [
+        (i, checks.state_of(collection, i.id).label)
+        for i in by_title(collection.inquiries.values())
+    ]
     return render(request, "home.html", collection=collection, listed=listed)
 
 
@@ -26,53 +40,86 @@ def home(request: Request):
 async def create(request: Request):
     form = await request.form()
     inquiry = Inquiry(id=new_id("inq"), title=form.get("title", ""))
-    return _save(request, inquiry)
+    store.save_record(request.app.state.root, inquiry)
+    return RedirectResponse(f"/inquiries/{inquiry.id}/edit", 303)
 
 
-def _page(request: Request, template: str, inquiry_id: str):
-    collection = load(request)
-    inquiry = get_or_404(collection.inquiries, inquiry_id)
-    _, basis = checks.cited(collection, inquiry_id)
-    rests_on = [collection.inquiries[i] for i in basis - {inquiry_id}]
-    # Download links appear only once those routes exist.
-    exports = [
-        name
-        for name in ("export.md", "export.zip")
-        if any(r.startswith("/inquiries/") and r.endswith(name) for r in request.app.state.routes)
-    ]
+def _page(request: Request, template: str, collection: Collection, inquiry: Inquiry, **extra):
+    _, basis = checks.rests_on(collection, inquiry.id)
     return render(
         request,
         template,
         collection=collection,
         inquiry=inquiry,
-        state=checks.state_of(collection, inquiry_id),
-        problems=checks.problems(collection, inquiry_id),
-        rests_on=sorted(rests_on, key=lambda i: (i.title.lower(), i.id)),
-        exports=exports,
+        version=store.version_of(inquiry),
+        state=checks.state_of(collection, inquiry.id),
+        problems=checks.problems(collection, inquiry.id),
+        rests_on=by_title(collection.inquiries[i] for i in basis - {inquiry.id}),
+        documents=by_title(collection.documents.values()),
+        **extra,
     )
 
 
 @router.get("/inquiries/{inquiry_id}")
 def view(request: Request, inquiry_id: str):
-    return _page(request, "inquiry.html", inquiry_id)
+    collection = load(request)
+    return _page(request, "inquiry.html", collection, get_or_404(collection.inquiries, inquiry_id))
 
 
 @router.get("/inquiries/{inquiry_id}/edit")
 def edit(request: Request, inquiry_id: str):
-    return _page(request, "edit.html", inquiry_id)
+    collection = load(request)
+    inquiry = get_or_404(collection.inquiries, inquiry_id)
+    # Inquiries that already rest on this one are not offered: citing them would close a circle.
+    citable = [
+        other
+        for other in by_title(collection.inquiries.values())
+        if inquiry.id not in checks.rests_on(collection, other.id)[1]
+    ]
+    return _page(request, "edit.html", collection, inquiry, citable=citable)
 
 
-async def _posted(request: Request, inquiry_id: str):
-    """The inquiry to change, and the form. The revision is the one the page showed."""
-    inquiry = get_or_404(load(request).inquiries, inquiry_id)
-    form = await request.form()
-    inquiry.revision = form.get("revision", "")
-    return inquiry, form
+def _set(item, form: FormData, names: dict[str, str]) -> None:
+    """Copy form fields onto the item. A field the form did not send is left alone."""
+    for attribute, field in names.items():
+        if field in form:
+            setattr(item, attribute, form[field])
 
 
-def _save(request: Request, inquiry: Inquiry, anchor: str = ""):
-    store.save_record(request.app.state.root, inquiry)  # refuses cycles and stale pages
-    return RedirectResponse(f"/inquiries/{inquiry.id}/edit{anchor}", 303)
+def _apply_existing(inquiry: Inquiry, form: FormData) -> None:
+    _set(inquiry, form, {name: name for name in ("title", "note", "conclusion", "where")})
+    if "when_start" in form or "when_end" in form:
+        start, end = form.get("when_start", "").strip(), form.get("when_end", "").strip()
+        inquiry.when = When(start=start, end=end) if start or end else None
+    for exhibit in inquiry.exhibits:
+        letter = exhibit.letter
+        _set(exhibit, form, {"target": f"target-{letter}", "part": f"part-{letter}"})
+    for line in inquiry.lines:
+        if f"question-{line.id}" in form:
+            _set(line, form, {"question": f"question-{line.id}", "answer": f"answer-{line.id}"})
+            # No box ticked sends nothing, so this goes by the question being there.
+            line.exhibits = form.getlist(f"exhibits-{line.id}")
+
+
+def _add_new(inquiry: Inquiry, form: FormData) -> None:
+    """The "add" boxes at the foot of each part, when something was put in them."""
+    target, part = form.get("new_target", ""), form.get("new_part", "")
+    if target:
+        exhibit = Exhibit(letter=next_letter(inquiry), target=target, part=part)
+        inquiry.exhibits.append(exhibit)
+    elif part.strip():
+        raise HTTPException(400, "Choose what the new exhibit points to. Nothing was saved.")
+
+    question, answer = form.get("new_question", ""), form.get("new_answer", "")
+    used = form.getlist("new_exhibits")
+    if question.strip() or answer.strip() or used:
+        line = Line(id=new_id("ln"), question=question, answer=answer, exhibits=used)
+        inquiry.lines.append(line)
+
+    text = form.get("comment_text", "")
+    if text.strip():
+        about, by = form.get("comment_line", ""), form.get("comment_by", "")
+        inquiry.comments.append(Comment(id=new_id("cm"), line=about, by=by, text=text))
 
 
 def _find(items: list, name: str, value: str):
@@ -82,115 +129,46 @@ def _find(items: list, name: str, value: str):
     raise HTTPException(404, "Not found")
 
 
+def _act(inquiry: Inquiry, action: str, key: str) -> str:
+    """Do the pressed button's own job. Returns the part of the editor to show next."""
+    if action == "save":
+        return key
+    if action in ("withdraw", "restore"):
+        inquiry.withdrawn = action == "withdraw"
+    elif action == "delete-exhibit":
+        # Lines keep the letter, so the page shows where the exhibit was relied on.
+        inquiry.exhibits.remove(_find(inquiry.exhibits, "letter", key))
+        return "exhibits"
+    elif action == "delete-comment":
+        inquiry.comments.remove(_find(inquiry.comments, "id", key))
+        return "comments"
+    elif action == "delete-line":
+        inquiry.lines.remove(_find(inquiry.lines, "id", key))
+        inquiry.comments = [c for c in inquiry.comments if c.line != key]
+        return "lines"
+    elif action in ("move-up", "move-down"):
+        here = inquiry.lines.index(_find(inquiry.lines, "id", key))
+        there = here - 1 if action == "move-up" else here + 1
+        if 0 <= there < len(inquiry.lines):
+            inquiry.lines[here], inquiry.lines[there] = inquiry.lines[there], inquiry.lines[here]
+        return key
+    else:
+        raise HTTPException(400, "Unknown button.")
+    return ""
+
+
 @router.post("/inquiries/{inquiry_id}")
-async def update(request: Request, inquiry_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    for name in ("title", "note", "conclusion", "where"):
-        setattr(inquiry, name, form.get(name, ""))
-    start, end = form.get("when_start", "").strip(), form.get("when_end", "").strip()
-    inquiry.when = When(start=start, end=end) if start or end else None
-    return _save(request, inquiry)
-
-
-# Exhibits
-
-
-@router.post("/inquiries/{inquiry_id}/exhibits")
-async def add_exhibit(request: Request, inquiry_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    exhibit = Exhibit(
-        letter=next_letter(inquiry), target=form.get("target", ""), part=form.get("part", "")
-    )
-    inquiry.exhibits.append(exhibit)
-    return _save(request, inquiry, "#exhibits")
-
-
-@router.post("/inquiries/{inquiry_id}/exhibits/{letter}")
-async def update_exhibit(request: Request, inquiry_id: str, letter: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    exhibit = _find(inquiry.exhibits, "letter", letter)
-    exhibit.target = form.get("target", "")
-    exhibit.part = form.get("part", "")
-    return _save(request, inquiry, "#exhibits")
-
-
-@router.post("/inquiries/{inquiry_id}/exhibits/{letter}/delete")
-async def delete_exhibit(request: Request, inquiry_id: str, letter: str):
-    inquiry, _ = await _posted(request, inquiry_id)
-    # Lines keep the letter, so the page shows where the exhibit was relied on.
-    inquiry.exhibits.remove(_find(inquiry.exhibits, "letter", letter))
-    return _save(request, inquiry, "#exhibits")
-
-
-# Lines
-
-
-@router.post("/inquiries/{inquiry_id}/lines")
-async def add_line(request: Request, inquiry_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    line = Line(
-        id=new_id("ln"),
-        question=form.get("question", ""),
-        answer=form.get("answer", ""),
-        exhibits=form.getlist("exhibits"),
-    )
-    inquiry.lines.append(line)
-    return _save(request, inquiry, f"#{line.id}")
-
-
-@router.post("/inquiries/{inquiry_id}/lines/{line_id}")
-async def update_line(request: Request, inquiry_id: str, line_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    line = _find(inquiry.lines, "id", line_id)
-    line.question = form.get("question", "")
-    line.answer = form.get("answer", "")
-    line.exhibits = form.getlist("exhibits")
-    return _save(request, inquiry, f"#{line.id}")
-
-
-@router.post("/inquiries/{inquiry_id}/lines/{line_id}/move")
-async def move_line(request: Request, inquiry_id: str, line_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    here = inquiry.lines.index(_find(inquiry.lines, "id", line_id))
-    there = here - 1 if form.get("direction") == "up" else here + 1
-    if 0 <= there < len(inquiry.lines):
-        inquiry.lines[here], inquiry.lines[there] = inquiry.lines[there], inquiry.lines[here]
-    return _save(request, inquiry, f"#{line_id}")
-
-
-@router.post("/inquiries/{inquiry_id}/lines/{line_id}/delete")
-async def delete_line(request: Request, inquiry_id: str, line_id: str):
-    inquiry, _ = await _posted(request, inquiry_id)
-    inquiry.lines.remove(_find(inquiry.lines, "id", line_id))
-    inquiry.comments = [c for c in inquiry.comments if c.line != line_id]
-    return _save(request, inquiry, "#lines")
-
-
-# Review: comments and withdrawal
-
-
-@router.post("/inquiries/{inquiry_id}/comments")
-async def add_comment(request: Request, inquiry_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    comment = Comment(
-        id=new_id("cm"),
-        line=form.get("line", ""),
-        by=form.get("by", ""),
-        text=form.get("text", ""),
-    )
-    inquiry.comments.append(comment)
-    return _save(request, inquiry, "#comments")
-
-
-@router.post("/inquiries/{inquiry_id}/comments/{comment_id}/delete")
-async def delete_comment(request: Request, inquiry_id: str, comment_id: str):
-    inquiry, _ = await _posted(request, inquiry_id)
-    inquiry.comments.remove(_find(inquiry.comments, "id", comment_id))
-    return _save(request, inquiry, "#comments")
-
-
-@router.post("/inquiries/{inquiry_id}/withdraw")
-async def withdraw(request: Request, inquiry_id: str):
-    inquiry, form = await _posted(request, inquiry_id)
-    inquiry.withdrawn = form.get("withdrawn") == "yes"
-    return _save(request, inquiry)
+async def change(request: Request, inquiry_id: str):
+    inquiry = get_or_404(load(request).inquiries, inquiry_id)
+    form = await request.form()
+    version = form.get("version", "")
+    # A button's value is "action" or "action:which".
+    action, _, key = form.get("action", "save").partition(":")
+    if action == "delete-inquiry":
+        store.delete_record(request.app.state.root, inquiry.id, version)
+        return RedirectResponse("/", 303)
+    _apply_existing(inquiry, form)
+    _add_new(inquiry, form)
+    anchor = _act(inquiry, action, key)
+    store.save_record(request.app.state.root, inquiry, version)  # refuses circles and stale pages
+    return RedirectResponse(f"/inquiries/{inquiry.id}/edit" + (f"#{anchor}" if anchor else ""), 303)

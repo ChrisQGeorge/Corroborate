@@ -1,4 +1,4 @@
-"""Attempts to break each security rule. A test marked xfail is an attempt that succeeded."""
+"""Attempts to break each security rule."""
 
 import ast
 import contextlib
@@ -9,6 +9,7 @@ import socket
 import stat
 import tempfile
 import threading
+import time
 import warnings
 import zipfile
 from html.parser import HTMLParser
@@ -124,7 +125,7 @@ def test_missing_or_repeated_host_is_refused(root, hosts):
 
 def test_there_are_post_routes_to_try(client):
     paths = post_routes(client.app)
-    assert len(paths) >= 17
+    assert len(paths) >= 8
     assert {"/import", "/import/apply"} <= set(paths)
 
 
@@ -161,7 +162,7 @@ def test_token_elsewhere_than_the_form_is_ignored(client, root):
         {"json": {"token": token}},
         {"files": {"token": ("token", token)}},
     ):
-        assert client.post(f"/inquiries/{INQ}/withdraw", **kwargs).status_code == 403
+        assert client.post(f"/inquiries/{INQ}", **kwargs).status_code == 403
     assert snapshot(root) == before
 
 
@@ -319,7 +320,6 @@ def test_only_plain_web_addresses_are_accepted(url):
         Document(id=DOC, title="t", url=url)
 
 
-@pytest.mark.xfail(strict=True, reason="_web_url lets NUL, ESC and bidi controls into a URL")
 @pytest.mark.parametrize("char", ["\x00", "\x1b", "\x7f", "\u202e"])
 def test_url_refuses_control_characters(char):
     with pytest.raises(ValueError):
@@ -336,7 +336,7 @@ def test_url_refuses_control_characters(char):
     ],
 )
 def test_markdown_export_neutralises_text(root, text):
-    markdown_it = pytest.importorskip("markdown_it", reason="run with --with markdown-it-py")
+    markdown_it = pytest.importorskip("markdown_it")
     one_line = text.replace("\n", " ")
     store.save_record(root, Document(id=OTHER_DOC, title=one_line, source_id=one_line))
     store.save_record(root, Inquiry(
@@ -352,9 +352,13 @@ def test_markdown_export_neutralises_text(root, text):
 
 
 def test_download_names_come_from_ids_only(client):
-    for path in ("export.md", "export.zip"):
-        disposition = client.get(f"/inquiries/{INQ}/{path}").headers["content-disposition"]
-        assert disposition == f'attachment; filename="{INQ}.{path.split(".")[1]}"'
+    """Plain lower-case letters and digits of the title, then the id. Nothing else gets through."""
+    inquiry = store.load_collection(client.app.state.root).inquiries[INQ]
+    inquiry.title = 'Ab "c"; ../é\u202e.exe'
+    store.save_record(client.app.state.root, inquiry)
+    for ending in ("md", "zip"):
+        disposition = client.get(f"/inquiries/{INQ}/export.{ending}").headers["content-disposition"]
+        assert disposition == f'attachment; filename="ab-c-exe-{INQ}.{ending}"'
 
 
 # Zip import
@@ -448,21 +452,33 @@ def test_hostile_toml_is_an_ordinary_error(data):
         store.parse_record("collection", data)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [b'a = "' + b'\\"' * 400_000, b'a = """' + b'\\"""' * 200_000, b"a = " + b"'''" * 100_000,
+     b'x = """a""""\n' + b"a." * 50_000 + b"a = 1", b'x = {y = """a"""", ' + b"a." * 50_000 + b"a = 1}"],
+    ids=str.split("quotes multiline literal after-string inline"),
+)
+def test_string_blanking_stays_quick_and_hides_no_key(data):
+    started = time.monotonic()
+    with pytest.raises(ValueError):
+        store.parse_record("collection", data)
+    assert time.monotonic() - started < 5
+
+
 HUGE_REVISION = f'id = "{DOC}"\ntitle = "t"\nrevision = 0x{"f" * 5000}\n'
 
 
-@pytest.mark.xfail(strict=True, reason="a huge hex revision loads, then cannot be written as text")
 @pytest.mark.parametrize("path", [f"/documents/{DOC}", "/export.zip"])
 def test_a_giant_revision_does_not_break_pages(client, root, path):
     (root / "documents" / f"{DOC}.toml").write_text(HUGE_REVISION, encoding="utf-8")
     assert client.get(path).status_code < 500
 
 
-@pytest.mark.xfail(strict=True, reason="_DEEP_KEY also matches inside text; saving then gives 500")
 def test_text_that_looks_like_a_dotted_key_can_be_saved(client):
+    document = store.load_collection(client.app.state.root).documents[DOC]
     response = client.post(
         f"/documents/{DOC}",
-        data={"token": client.app.state.token, "revision": "1", "title": "d",
+        data={"token": client.app.state.token, "version": store.version_of(document), "title": "d",
               "notes": "first\n" + "1." * 40},
     )
     assert response.status_code == 200
@@ -511,7 +527,6 @@ def test_a_failed_write_keeps_the_old_file(root, monkeypatch):
     assert snapshot(root) == before
 
 
-@pytest.mark.xfail(strict=True, reason="no lock: two processes both pass the revision check")
 def test_two_processes_saving_at_once_do_not_both_succeed(root, monkeypatch):
     # Two launches on one collection are two processes (the second takes another port).
     # Threads stand in for them; the barrier holds both between the check and the write.
@@ -536,7 +551,6 @@ def test_two_processes_saving_at_once_do_not_both_succeed(root, monkeypatch):
     assert len(saved) < 2
 
 
-@pytest.mark.xfail(strict=True, reason="only the revision number is compared, not the file")
 def test_a_hand_edit_is_not_silently_overwritten(client, root):
     path = root / "documents" / f"{DOC}.toml"
     text = path.read_text(encoding="utf-8")

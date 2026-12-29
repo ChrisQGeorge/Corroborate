@@ -6,7 +6,7 @@
   <ul>
     {% for item in documents %}
       <li><a href="/documents/{{ item.id }}">{{ item.title }}</a>
-        <span class="muted">{{ item.source_id }}</span></li>
+        <span class="muted">{{ [item.source_id, item.publisher, item.date]|select|join(" · ") }}</span></li>
     {% else %}
       <li class="muted">No documents yet.</li>
     {% endfor %}

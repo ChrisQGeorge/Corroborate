@@ -11,9 +11,12 @@ import secrets
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 
-from corroborate.model import MAX_ZIP_BYTES
+from corroborate.model import MAX_FILES, MAX_ZIP_BYTES
 
 MAX_BODY_BYTES = MAX_ZIP_BYTES + 100_000  # the largest upload, plus the form around it
+# Starlette stops at 1,000 fields by default. A long inquiry, or a large import with every
+# record ticked, needs more. The size limit above still holds.
+MAX_FORM_FIELDS = 100 * MAX_FILES
 
 HEADERS = {
     # Nothing loads unless listed: no script at all, and nothing from another site.
@@ -54,7 +57,8 @@ def install(app: FastAPI) -> None:
     async def protect(request: Request, call_next) -> Response:
         refusal = _refusal(request)
         if refusal:
-            response = PlainTextResponse(refusal[1], refusal[0])
+            status, message = refusal
+            response = PlainTextResponse(message, status)
         else:
             try:
                 response = await call_next(request)
@@ -69,7 +73,12 @@ async def require_token(request: Request) -> None:
     """App-wide dependency: every POST carries this launch's token as a form field."""
     if request.method != "POST":
         return
-    sent = (await request.form()).get("token")
+    # The first read of a form decides its limits; later reads get the same object.
+    sent = (await request.form(max_fields=MAX_FORM_FIELDS)).get("token")
     expected = request.app.state.token.encode()
     if not isinstance(sent, str) or not secrets.compare_digest(sent.encode(), expected):
-        raise HTTPException(403, "This page is out of date. Go back, reload it and try again.")
+        message = (
+            "This page is out of date (the app was restarted), so nothing was saved. "
+            "Go back and copy anything you typed, then reload the page."
+        )
+        raise HTTPException(403, message)

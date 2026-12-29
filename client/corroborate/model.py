@@ -59,13 +59,15 @@ def _partial_date(text: str) -> str:
         return text
     if not _PARTIAL_DATE.fullmatch(text):
         raise ValueError("use YYYY, YYYY-MM or YYYY-MM-DD")
-    date.fromisoformat(text + "-01-01"[len(text) - 4 :])  # rejects month 13, 30 February
+    full = {4: f"{text}-01-01", 7: f"{text}-01"}.get(len(text), text)
+    date.fromisoformat(full)  # rejects month 13, 30 February
     return text
 
 
 def _web_url(text: str) -> str:
     # Anything else (javascript:, file:, data:) must never become a link.
-    if text and not re.fullmatch(r"https?://[^\s\"'<>\\]+", text):
+    # isprintable refuses control and direction-override characters, which can disguise a link.
+    if text and not (text.isprintable() and re.fullmatch(r"https?://[^\s\"'<>\\]+", text)):
         raise ValueError("must be an http or https address")
     return text
 
@@ -111,11 +113,15 @@ class CollectionInfo(Strict):
     note: Long = ""
 
 
+# An upper bound, because Python refuses to print a very long integer.
+Revision = Annotated[int, Field(ge=0, le=2**53)]
+
+
 class Document(Strict):
     """documents/<id>.toml: a pointer to a source. The file itself is never stored."""
 
     id: DocumentId
-    revision: int = Field(0, ge=0)  # 0 = never saved; each save adds 1
+    revision: Revision = 0  # 0 = never saved; each save adds 1
     updated: Timestamp = ""
     title: Title
     url: Url = ""
@@ -168,12 +174,16 @@ class When(Strict):
             raise ValueError("end is before start")
         return self
 
+    @property
+    def text(self) -> str:
+        return f"{self.start} to {self.end}" if self.end else self.start
+
 
 class Inquiry(Strict):
     """inquiries/<id>.toml"""
 
     id: InquiryId
-    revision: int = Field(0, ge=0)
+    revision: Revision = 0
     updated: Timestamp = ""
     title: Title  # the main question
     note: Long = ""  # a caveat shown with the inquiry, such as "not checked"
@@ -205,6 +215,11 @@ class LoadError(Strict):
     message: str
 
 
+def by_title(records) -> list:
+    """The order every list and export uses."""
+    return sorted(records, key=lambda r: (r.title.lower(), r.id))
+
+
 class Collection(Strict):
     """Everything read from one collection folder or zip. Bad files are listed, not loaded."""
 
@@ -213,9 +228,14 @@ class Collection(Strict):
     inquiries: dict[str, Inquiry] = Field(default_factory=dict)
     errors: list[LoadError] = Field(default_factory=list)
 
+    @property
+    def records(self) -> dict[str, Record]:
+        return {**self.documents, **self.inquiries}
+
 
 Label = Literal[
-    "withdrawn", "basis withdrawn", "basis missing", "hypothesis", "rests on hypothesis", "complete"
+    "withdrawn", "basis withdrawn", "basis missing", "circular", "hypothesis",
+    "rests on hypothesis", "unfinished", "complete",
 ]
 
 
@@ -227,6 +247,9 @@ class State(Strict):
     hypotheses: list[str] = Field(default_factory=list)  # cited inquiries that have gaps
     withdrawn_basis: list[str] = Field(default_factory=list)  # cited inquiries withdrawn
     missing_basis: list[str] = Field(default_factory=list)  # cited ids not in the collection
+    circular: bool = False  # it, or something under it, cites itself
+    # It or cited inquiries with no conclusion, or a line using an exhibit that is not there.
+    unfinished: list[str] = Field(default_factory=list)
 
     @property
     def label(self) -> Label:
@@ -237,10 +260,14 @@ class State(Strict):
             return "basis withdrawn"
         if self.missing_basis:
             return "basis missing"
+        if self.circular:
+            return "circular"
         if self.gaps:
             return "hypothesis"
         if self.hypotheses:
             return "rests on hypothesis"
+        if self.unfinished:
+            return "unfinished"
         return "complete"
 
 
@@ -252,8 +279,6 @@ class Problem(Strict):
         "cited-has-no-conclusion", "orphan-comment", "cycle",
     ]
     message: str
-    line: str = ""  # line id, when the fault is on a line
-    letter: str = ""  # exhibit letter, when it is about an exhibit
 
 
 class TimelineEntry(Strict):
@@ -272,13 +297,14 @@ class Change(Strict):
     local_revision: int
     incoming_revision: int
     relation: Literal["newer", "older", "both changed"]  # incoming compared with local
-    diff: list[str]  # unified diff of the two files
+    fields: list[tuple[str, str, str]]  # what differs: (name, the local text, the incoming text)
 
 
 class ImportPlan(Strict):
     new: list[str] = Field(default_factory=list)  # ids
     same: list[str] = Field(default_factory=list)
     changed: list[Change] = Field(default_factory=list)
+    take_info: bool = False  # the local collection is empty, so it takes the zip's title and notes
 
 
 def new_id(kind: Literal["doc", "inq", "ln", "cm"]) -> str:

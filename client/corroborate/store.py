@@ -4,8 +4,11 @@ Anything in the folder may have been written by someone else. A file that cannot
 trusted is listed as a problem and left alone; it never stops the others loading.
 """
 
+import contextlib
+import hashlib
 import os
 import re
+import sys
 import tempfile
 import tomllib
 from datetime import UTC, datetime
@@ -15,17 +18,31 @@ from typing import Literal
 import tomli_w
 from pydantic import ValidationError
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 from . import checks, model
 from .model import Collection, CollectionInfo, Document, Inquiry, LoadError, Record
 
 SAMPLE = Path(__file__).parent / "sample"
+# Folder names, which are also the names of the Collection fields that hold their records.
 KINDS = {"documents": (model.DOCUMENT_ID, Document), "inquiries": (model.INQUIRY_ID, Inquiry)}
 MAX_RECORDS = model.MAX_FILES - 1  # collection.toml is the other file, as counted in a zip
 
-# tomllib takes quadratic time on a very long dotted key (a.a.a.a...), so one that the
-# format could never use is refused first. A key can only start where this looks.
-_KEY_PART = r"""(?:[A-Za-z0-9_-]+|"(?:\\.|[^"\\\n])*"|'[^'\n]*')"""
-_DEEP_KEY = re.compile(rf"(?:^|[\[{{,])[ \t]*(?:{_KEY_PART}[ \t]*\.[ \t]*){{32}}", re.MULTILINE)
+# tomllib takes quadratic time on a very long dotted key (a.a.a.a...), so one the format
+# could never use is refused first. Strings and comments are blanked before looking, so that
+# ordinary text is never taken for a key. An unclosed string runs on to where it stops being
+# one, which keeps the blanking itself linear.
+_STRINGS = re.compile(
+    r'''("{3}(?:\\.|[^\\])*?(?:"{3,5}|\Z)|'{3}.*?(?:'{3,5}|\Z)'''
+    r'''|"(?:\\[^\n]|[^"\\\n])*"?|'[^'\n]*'?)|#[^\n]*''',
+    re.DOTALL,
+)
+# 32 dotted parts, starting where a key can: a line start, "[", "{" or ",".
+_PART = r'(?:[A-Za-z0-9_-]+|"")[ \t]*\.[ \t]*'
+_DEEP_KEY = re.compile(rf"(?:^|[\[{{,])[ \t]*(?:{_PART}){{32}}", re.MULTILINE)
 
 
 class StoreError(Exception):
@@ -47,7 +64,7 @@ def parse_record(
     if len(data) > model.MAX_FILE_BYTES:
         raise ValueError("file is too large")
     text = data.decode("utf-8-sig").replace("\r\n", "\n")  # Windows editors add both
-    if _DEEP_KEY.search(text):
+    if _DEEP_KEY.search(_STRINGS.sub(lambda m: '""' if m[1] else "", text)):
         raise ValueError("a key is nested too deeply")
     try:
         values = tomllib.loads(text)
@@ -68,11 +85,19 @@ def dump_record(record: CollectionInfo | Record) -> bytes:
     return tomli_w.dumps(values, multiline_strings=True).encode("utf-8")
 
 
+def explain(fault: dict, names: dict[str, str] | None = None) -> str:
+    """One validation fault in plain words. names swaps field names for the form's labels."""
+    field = ".".join(str(part) for part in fault["loc"])
+    field = (names or {}).get(field, field)
+    message = fault["msg"].removeprefix("Value error, ")
+    if fault["type"] in ("string_too_short", "too_short"):
+        message = "cannot be empty"
+    return f"{field}: {message}" if field else message
+
+
 def _reason(error: Exception) -> str:
     if isinstance(error, ValidationError):
-        first = error.errors()[0]
-        field = ".".join(str(part) for part in first["loc"])
-        return f"{field}: {first['msg']}".lstrip(": ")[:200]
+        return explain(error.errors()[0])[:200]
     if isinstance(error, OSError):
         return "could not be read"
     return str(error)[:200]
@@ -84,6 +109,13 @@ def _read(path: Path) -> bytes:
         raise ValueError("not an ordinary file")
     with path.open("rb") as file:
         return file.read(model.MAX_FILE_BYTES + 1)
+
+
+def _load_record(path: Path, folder: str, data: bytes) -> Record:
+    record = parse_record(folder, data)
+    if record.id != path.stem:
+        raise ValueError("the id inside does not match the file name")
+    return record
 
 
 def load_collection(root: Path) -> Collection:
@@ -114,10 +146,7 @@ def load_collection(root: Path) -> Collection:
                     message = "the collection is over its size limit; the rest was not loaded"
                     collection.errors.append(LoadError(file=shown, message=message))
                     return collection
-                record = parse_record(folder, data)
-                if record.id != path.stem:
-                    raise ValueError("the id inside does not match the file name")
-                getattr(collection, folder)[record.id] = record
+                getattr(collection, folder)[path.stem] = _load_record(path, folder, data)
             except (OSError, ValueError) as error:
                 collection.errors.append(LoadError(file=shown, message=_reason(error)))
     return collection
@@ -128,6 +157,33 @@ def record_path(root: Path, record_id: str) -> Path:
         if re.fullmatch(pattern, record_id):
             return root / folder / f"{record_id}.toml"
     raise ValueError("not a record id")
+
+
+@contextlib.contextmanager
+def locked(root: Path):
+    """Only one writer at a time, also across two running copies of the app."""
+    path = root / ".lock"
+    if path.is_symlink():
+        raise StoreError(".lock is a link; refusing to open it.")
+    try:
+        file = path.open("a+b")
+    except OSError as error:
+        raise StoreError(f"Could not lock the collection: {error.strerror}") from None
+    with file:  # closing the file releases the lock
+        if sys.platform == "win32":
+            file.seek(0)
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)  # gives up after 10 seconds
+            except OSError:
+                raise StoreError("Another copy of Corroborate is writing. Try again.") from None
+            try:
+                yield
+            finally:
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            yield
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -155,49 +211,100 @@ def write_record(root: Path, record: Record) -> None:
     data = dump_record(record)
     if len(data) > model.MAX_FILE_BYTES:
         raise StoreError("This record is too large to save.")
-    parse_record(path.parent.name, data)  # never write a file that could not be loaded
+    # Never write a file that could not be loaded. Appending to a model's list skips its
+    # checks, so this is also where list limits and duplicate ids are caught.
+    try:
+        parse_record(path.parent.name, data)
+    except ValueError as error:
+        raise StoreError(f"Not saved: {_reason(error)}") from None
     _write(path, data)
 
 
-def save_record(root: Path, record: Record) -> Record:
-    """Save an edit, if nothing else changed the file first. Returns the saved copy."""
-    collection = load_collection(root)
-    path = record_path(root, record.id)
-    on_disk = 0  # a record that has never been saved
+def write_info(root: Path, info: CollectionInfo) -> None:
+    _write(root / "collection.toml", dump_record(info))
+
+
+def version_of(record: Record) -> str:
+    """Changes whenever the content does. A form carries it, to notice that the file moved on."""
+    return hashlib.sha256(dump_record(record)).hexdigest()
+
+
+def _on_disk(path: Path, version: str | None) -> Record | None:
+    """The record in the file now, or None. StaleError if it is not what the page showed."""
+    record = None
     if path.exists() or path.is_symlink():
         try:
-            on_disk = parse_record(path.parent.name, _read(path)).revision
+            record = parse_record(path.parent.name, _read(path))
         except (OSError, ValueError):
             raise StaleError("The file on disk is damaged; it was not overwritten.") from None
-    elif len(collection.documents) + len(collection.inquiries) >= MAX_RECORDS:
-        raise StoreError("The collection is full.")
-    if record.revision != on_disk:
-        raise StaleError("This changed since you opened it. Reload the page and try again.")
-    if isinstance(record, Inquiry):
-        merged = {**collection.inquiries, record.id: record}
-        cycle = checks.find_cycle(merged)
-        if cycle:
-            names = ", ".join(f"“{merged[i].title}”" for i in cycle)
-            raise CycleError(f"Not saved: these inquiries would cite each other: {names}")
-    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    saved = record.model_copy(update={"revision": on_disk + 1, "updated": now})
-    write_record(root, saved)
+    if version is not None and (record is None or version_of(record) != version):
+        raise StaleError(
+            "This changed on disk after the page was opened, so nothing was saved. "
+            "Go back and copy anything you typed, then reload the page."
+        )
+    return record
+
+
+def save_record(root: Path, record: Record, version: str | None = None) -> Record:
+    """Save an edit, if nothing else changed the file first. Returns the saved copy.
+
+    version is version_of() the record the edit started from. It also catches hand edits and
+    imports, which need not change the revision number.
+    """
+    with locked(root):
+        collection = load_collection(root)
+        path = record_path(root, record.id)
+        old = _on_disk(path, version)
+        if old is None and len(collection.records) >= MAX_RECORDS:
+            raise StoreError("The collection is full.")
+        revision = old.revision if old else 0
+        if record.revision != revision:
+            raise StaleError("This changed since you opened it. Reload the page and try again.")
+        if isinstance(record, Inquiry):
+            after = {**collection.inquiries, record.id: record}
+            if circle := checks.new_circle(collection.inquiries, after):
+                citing, cited = (after[i].title for i in circle)
+                raise CycleError(
+                    f"Not saved: “{citing}” cannot cite “{cited}”. "
+                    "They would cite each other in a circle."
+                )
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        saved = record.model_copy(update={"revision": revision + 1, "updated": now})
+        write_record(root, saved)
     return saved
+
+
+def delete_record(root: Path, record_id: str, version: str) -> None:
+    """Remove a record that nothing cites."""
+    with locked(root):
+        if checks.cited_by(load_collection(root), record_id):
+            raise StoreError("Not deleted: an inquiry cites it. Remove that exhibit first.")
+        path = record_path(root, record_id)
+        _on_disk(path, version)
+        try:
+            path.unlink()
+        except OSError as error:
+            raise StoreError(f"Could not delete {path.name}: {error.strerror}") from None
+
+
+def _is_empty_or_missing(root: Path) -> bool:
+    return not root.exists() or (root.is_dir() and not any(root.iterdir()))
 
 
 def init_collection(root: Path, title: str = "") -> None:
     if (root / "collection.toml").exists():
         return
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+    if not _is_empty_or_missing(root):
         raise StoreError("That folder is not empty and is not a Corroborate collection.")
     for folder in KINDS:
         (root / folder).mkdir(parents=True, exist_ok=True)
-    _write(root / "collection.toml", dump_record(CollectionInfo(title=title)))
+    write_info(root, CollectionInfo(title=title))
 
 
 def copy_sample(root: Path) -> None:
     """Put the sample collection in a new or empty folder."""
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+    if not _is_empty_or_missing(root):
         raise StoreError("The sample needs a new or empty folder.")
-    for source in [SAMPLE / "collection.toml", *SAMPLE.glob("*/*.toml")]:
+    # collection.toml last: a copy cut short is then not mistaken for a whole collection.
+    for source in [*SAMPLE.glob("*/*.toml"), SAMPLE / "collection.toml"]:
         _write(root / source.relative_to(SAMPLE), source.read_bytes())

@@ -1,4 +1,8 @@
-"""Behaviour checked from outside. Tests marked xfail record known faults; strict, so a fix shows."""
+"""Behaviour checked from outside."""
+
+import io
+import re
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +14,7 @@ from corroborate.web.app import create_app
 
 def inquiry(number, *targets, **fields):
     exhibits = [Exhibit(letter=letter, target=t) for letter, t in zip("ABC", targets)]
+    fields = {"conclusion": "So."} | fields
     return Inquiry(id=iid(number), title=f"q{number}", exhibits=exhibits, **fields)
 
 
@@ -57,7 +62,6 @@ def test_app_written_records_round_trip_byte_for_byte(root, tmp_path):
         assert (tmp_path / "theirs" / path.relative_to(root)).read_bytes() == path.read_bytes()
 
 
-@pytest.mark.xfail(strict=True, reason="collection.toml is not imported")
 def test_empty_collection_takes_the_title_licence_and_note(tmp_path):
     store.copy_sample(tmp_path / "sample")
     store.init_collection(tmp_path / "empty")
@@ -67,36 +71,62 @@ def test_empty_collection_takes_the_title_licence_and_note(tmp_path):
     ).info
 
 
-@pytest.mark.xfail(strict=True, reason="a cycle made by hand blocks every inquiry save")
 def test_hand_made_cycle_does_not_block_unrelated_drafts(root):
     store.write_record(root, inquiry(1, iid(2)))
     store.write_record(root, inquiry(2, iid(1)))
     store.save_record(root, inquiry(3))
 
 
-@pytest.mark.xfail(strict=True, reason="members of a cycle are labelled complete")
 def test_inquiry_in_a_cycle_is_not_complete(root):
     store.write_record(root, inquiry(1, iid(2)))
     store.write_record(root, inquiry(2, iid(1)))
     assert checks.state_of(store.load_collection(root), iid(1)).label != "complete"
 
 
-@pytest.mark.xfail(strict=True, reason="import keeps a revision an open page already holds")
+def web(root):
+    app = create_app(root, 8765)
+    own = "http://127.0.0.1:8765"
+    return TestClient(app, base_url=own, headers={"origin": own}, raise_server_exceptions=False)
+
+
 def test_page_opened_before_an_import_cannot_overwrite_it(root):
     local = store.save_record(root, inquiry(1, conclusion="mine"))
-    theirs = local.model_copy(update={"conclusion": "from sender"})
+    client = web(root)
+    page = client.get(f"/inquiries/{iid(1)}/edit").text
+    version = re.search(r'name="version" value="(\w+)"', page)[1]
+    theirs = local.model_copy(update={"conclusion": "from sender"})  # same revision number
     incoming = transfer.Collection(inquiries={theirs.id: theirs})
     plan = transfer.plan_import(store.load_collection(root), incoming)
     transfer.apply_import(root, incoming, plan, {theirs.id})
-    with pytest.raises(store.StaleError):
-        store.save_record(root, local.model_copy(update={"conclusion": "typed on old page"}))
+
+    form = {"token": client.app.state.token, "version": version, "conclusion": "typed on old page"}
+    assert client.post(f"/inquiries/{iid(1)}", data=form).status_code == 409
+    assert store.load_collection(root).inquiries[iid(1)].conclusion == "from sender"
 
 
-@pytest.mark.xfail(strict=True, reason="text that looks like a deep TOML key gives a 500")
 def test_dotted_text_does_not_crash_the_save(root):
-    store.save_record(root, inquiry(1))
-    app = create_app(root, 8765)
-    own = "http://127.0.0.1:8765"
-    client = TestClient(app, base_url=own, headers={"origin": own}, raise_server_exceptions=False)
-    form = {"token": app.state.token, "revision": "1", "title": "q", "conclusion": "a\n" + "1." * 33}
-    assert client.post(f"/inquiries/{iid(1)}", data=form).status_code != 500
+    saved = store.save_record(root, inquiry(1))
+    client = web(root)
+    text = "a\n" + "1." * 33
+    form = {"token": client.app.state.token, "version": store.version_of(saved), "conclusion": text}
+    assert client.post(f"/inquiries/{iid(1)}", data=form).status_code == 200
+    assert store.load_collection(root).inquiries[iid(1)].conclusion == text
+
+
+def test_import_of_more_than_a_thousand_changes_can_be_applied(root):
+    ids = [f"doc-{n:016x}" for n in range(1100)]
+    for record_id in ids:
+        store.write_record(root, Document(id=record_id, title="old"))
+    records = {i: Document(id=i, title="new") for i in ids}
+    client = web(root)
+    token = client.app.state.token
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zipped:
+        zipped.writestr("collection.toml", "format = 1\n")
+        for record in records.values():
+            zipped.writestr(f"documents/{record.id}.toml", store.dump_record(record))
+    preview = client.post("/import", data={"token": token}, files={"file": ("a.zip", buffer.getvalue())})
+    import_id = re.search(r'name="import_id" value="(\w+)"', preview.text)[1]
+    data = {"token": token, "import_id": import_id, "replace": ids}
+    response = client.post("/import/apply", data=data)
+    assert response.status_code == 200 and "Replaced: 1100" in response.text

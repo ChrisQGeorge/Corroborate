@@ -29,6 +29,43 @@ MultiPartParser.spool_max_size = security.MAX_BODY_BYTES
 mimetypes.add_type("text/css", ".css")
 
 
+# What the form calls each field, for messages about what was typed.
+LABELS = {
+    "url": "Web address",
+    "date": "Date",
+    "sha256": "SHA-256",
+    "sha256_date": "Day the hash was taken",
+    "title": "Title",
+    "question": "Question",
+    "text": "Comment",
+    "where": "Where",
+    "start": "When (from)",
+    "end": "When (to)",
+}
+
+
+def _error_pages(app: FastAPI) -> None:
+    def show(request: Request, status: int, message: str) -> Response:
+        # The page that sent the form, if it was one of ours.
+        own = f"http://127.0.0.1:{app.state.port}/"
+        came_from = request.headers.get("referer", "")
+        back = came_from if came_from.startswith(own) else ""
+        return render(request, "error.html", status, message=message, back=back)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, error):
+        return show(request, error.status_code, error.detail)
+
+    @app.exception_handler(store.StoreError)
+    async def store_error(request, error):
+        return show(request, 409 if isinstance(error, store.StaleError) else 400, str(error))
+
+    @app.exception_handler(ValidationError)
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, error):
+        return show(request, 400, "; ".join(store.explain(e, LABELS) for e in error.errors()))
+
+
 def create_app(root: Path, port: int) -> FastAPI:
     app = FastAPI(
         # The built-in API pages load scripts from other sites.
@@ -44,26 +81,7 @@ def create_app(root: Path, port: int) -> FastAPI:
     app.state.pending_import = None
     security.install(app)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
-    routers = [documents.router, inquiries.router, views.router]
-    for router in routers:
+    for router in (documents.router, inquiries.router, views.router):
         app.include_router(router)
-    app.state.routes = {route.path for router in routers for route in router.routes}
-
-    def error_page(request: Request, status: int, message: str) -> Response:
-        return render(request, "error.html", status, message=message)
-
-    @app.exception_handler(HTTPException)
-    async def http_error(request, error):
-        return error_page(request, error.status_code, error.detail)
-
-    @app.exception_handler(store.StoreError)
-    async def store_error(request, error):
-        return error_page(request, 409 if isinstance(error, store.StaleError) else 400, str(error))
-
-    @app.exception_handler(ValidationError)
-    @app.exception_handler(RequestValidationError)
-    async def invalid_input(request, error):
-        faults = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors()]
-        return error_page(request, 400, "; ".join(faults))
-
+    _error_pages(app)
     return app

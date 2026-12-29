@@ -1,27 +1,29 @@
 {% extends "base.html" %}
 {% block title %}{{ inquiry.title }} - Corroborate{% endblock %}
+{% from "_badge.html" import badge %}
 {% block content %}
   <h1>{{ inquiry.title }}</h1>
   <p><a href="/inquiries/{{ inquiry.id }}/edit">Edit</a>
-    {% for name in exports %}<a href="/inquiries/{{ inquiry.id }}/{{ name }}">Download {{ name }}</a> {% endfor %}</p>
+    <a href="/inquiries/{{ inquiry.id }}/export.md">Download export.md</a>
+    <a href="/inquiries/{{ inquiry.id }}/export.zip">Download export.zip</a></p>
   {% include "_status.html" %}
   {% if inquiry.note %}<p class="note">{{ inquiry.note }}</p>{% endif %}
-  {% if inquiry.when %}<p>When: {{ inquiry.when.start }}{% if inquiry.when.end %} to {{ inquiry.when.end }}{% endif %}</p>{% endif %}
+  {% if inquiry.when %}<p>When: {{ inquiry.when.text }}</p>{% endif %}
   {% if inquiry.where %}<p>Where: {{ inquiry.where }}</p>{% endif %}
 
   <h2>Exhibits</h2>
   <ul>
     {% for exhibit in inquiry.exhibits %}
       {% set document = collection.documents.get(exhibit.target) %}
-      {% set cited = collection.inquiries.get(exhibit.target) %}
+      {% set cited_inquiry = collection.inquiries.get(exhibit.target) %}
       <li><strong>{{ exhibit.letter }}.</strong>
         {% if document %}
           <a href="/documents/{{ document.id }}">{{ document.title }}</a>
           {% if document.url %}(<a href="{{ document.url }}" rel="noreferrer noopener">source</a>){% endif %}
           <span class="muted">{{ document.source_id }}</span>
-        {% elif cited %}
-          <a href="/inquiries/{{ cited.id }}">{{ cited.title }}</a>
-          <div>Its conclusion: {{ cited.conclusion or "none yet" }}</div>
+        {% elif cited_inquiry %}
+          <a href="/inquiries/{{ cited_inquiry.id }}">{{ cited_inquiry.title }}</a>
+          <div>Its conclusion: {{ cited_inquiry.conclusion or "none yet" }}</div>
         {% else %}
           <span class="problems">{{ exhibit.target }} is not in this collection</span>
         {% endif %}
@@ -46,7 +48,7 @@
     {% endfor %}
   </ol>
 
-  <h2>Conclusion</h2>
+  <h2>Conclusion {% if state.label != "complete" %}{{ badge(state.label) }}{% endif %}</h2>
   <p>{{ inquiry.conclusion or "No conclusion yet." }}</p>
 
   {% set line_ids = inquiry.lines|map(attribute="id")|list %}

@@ -10,6 +10,7 @@ def inquiry(n, start="", cites=0, gap=False, **fields):
         when=When(start=start) if start else None,
         exhibits=exhibits,
         lines=[Line(id="ln-00000001", question="Q?", answer="" if gap else "Yes")],
+        conclusion="So.",
         **fields,
     )
 

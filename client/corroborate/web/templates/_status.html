@@ -9,6 +9,9 @@
 {% if state.missing_basis %}<p class="warning">Rests on something that is not in this collection: {{ state.missing_basis|join(", ") }}</p>{% endif %}
 {% if state.gaps %}<p class="warning">This is a hypothesis: it has {{ state.gaps|length }} open gap(s).</p>{% endif %}
 {% if state.hypotheses %}<p class="warning">Rests on a hypothesis: {{ links(state.hypotheses) }}</p>{% endif %}
+{% if state.circular %}<p class="warning">Rests on inquiries that cite each other in a circle.</p>{% endif %}
+{% if state.unfinished %}<p class="warning">Unfinished (no conclusion, or a line uses an exhibit that does not exist):
+  {{ links(state.unfinished) }}</p>{% endif %}
 {% if problems %}
   <ul class="problems">
     {% for problem in problems %}<li>{{ problem.message }}</li>{% endfor %}

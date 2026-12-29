@@ -5,7 +5,7 @@
   {% if collection.info.note %}<p class="note">{{ collection.info.note }}</p>{% endif %}
   {% if collection.errors %}
     <div class="warning">
-      <p>These files could not be loaded. They are left as they are.</p>
+      <p>These files could not be loaded. They are left as they are, and are not in any export.</p>
       <ul>
         {% for error in collection.errors %}<li>{{ error.file }}: {{ error.message }}</li>{% endfor %}
       </ul>

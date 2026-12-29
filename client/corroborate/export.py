@@ -3,12 +3,13 @@
 import re
 
 from . import checks
-from .model import Collection, Line
+from .model import Collection, Inquiry, Line, by_title
 
 
 def _escape_line(line: str) -> str:
     line = line.strip()  # leading spaces would start a code block
     line = re.sub(r"[\\`*_\[\]|~]", r"\\\g<0>", line)
+    # "&" only where it could start an entity such as &lt; so ordinary "A & B" stays readable.
     line = re.sub(r"&(?=#|[A-Za-z])", "&amp;", line).replace("<", "&lt;").replace(">", "&gt;")
     # Many viewers link a bare address by itself; these stop it being recognised.
     # For mail addresses only an invisible word joiner works.
@@ -20,8 +21,9 @@ def _escape_line(line: str) -> str:
 
 
 def _text(text: str, indent: int = 0) -> str:
-    lines = [_escape_line(line) for line in text.split("\n")]
-    return ("\n" + " " * indent).join(lines).replace(" " * indent + "\n", "\n")
+    first, *rest = [_escape_line(line) for line in text.split("\n")]
+    # Later lines are indented to stay inside their list item; blank ones stay blank.
+    return "\n".join([first, *(" " * indent + line if line else "" for line in rest)])
 
 
 def _source(collection: Collection, target: str) -> str:
@@ -29,6 +31,7 @@ def _source(collection: Collection, target: str) -> str:
     if document := collection.documents.get(target):
         name = _text(document.title)
         if document.url:
+            # Markdown reads entities inside an address too.
             name = f"[{name}](<{document.url.replace('&', '&amp;')}>)"
         return f"{name}, {_text(document.source_id)}" if document.source_id else name
     if inquiry := collection.inquiries.get(target):
@@ -43,12 +46,15 @@ def _status(collection: Collection, inquiry_id: str) -> str:
     for heading, ids in (
         ("Rests on withdrawn", state.withdrawn_basis),
         ("Rests on open gaps in", state.hypotheses),
+        ("Unfinished", state.unfinished),
     ):
         if ids:
             names = ", ".join(f"“{_text(collection.inquiries[i].title)}”" for i in ids)
             reasons.append(f"{heading}: {names}")
     if state.missing_basis:
         reasons.append(f"Not in this collection: {', '.join(state.missing_basis)}")
+    if state.circular:
+        reasons.append("Inquiries here cite each other in a circle")
     return ". ".join(reasons) + "."
 
 
@@ -61,9 +67,41 @@ def _numbered(number: int, line: Line) -> str:
     return f"{marker}{_text(line.question, indent)}\n\n{' ' * indent}{answer}"
 
 
+def _exhibits(collection: Collection, inquiry: Inquiry) -> list[str]:
+    items = []
+    for exhibit in inquiry.exhibits:
+        part = f" (part: {_text(exhibit.part, 2)})" if exhibit.part else ""
+        items.append(f"- {exhibit.letter}. {_source(collection, exhibit.target)}{part}")
+    return items
+
+
+def _comments(inquiry: Inquiry) -> list[str]:
+    numbers = {line.id: f"Line {number}" for number, line in enumerate(inquiry.lines, 1)}
+    numbers[""] = "Whole inquiry"
+    items = []
+    for comment in inquiry.comments:
+        about = numbers.get(comment.line, "Deleted line")
+        by = f", {_text(comment.by)}" if comment.by else ""
+        items.append(f"- {about}{by}: {_text(comment.text, 2)}")
+    return items
+
+
+def _basis(collection: Collection, inquiry_id: str) -> list[str]:
+    """Everything cited at any depth: inquiries with their label, then documents."""
+    documents, inquiries = checks.rests_on(collection, inquiry_id)
+    items = [
+        f"- Inquiry “{_text(i.title)}” ({checks.state_of(collection, i.id).label})"
+        for i in by_title(collection.inquiries[i] for i in inquiries - {inquiry_id})
+    ]
+    for document in by_title(collection.documents[i] for i in documents):
+        items.append(f"- {_source(collection, document.id)}")
+    return items
+
+
 def to_markdown(collection: Collection, inquiry_id: str) -> str:
     """KeyError if the collection has no such inquiry."""
     inquiry = collection.inquiries[inquiry_id]
+    label = checks.state_of(collection, inquiry_id).label
     parts = [f"# {_text(inquiry.title)}", _status(collection, inquiry_id)]
 
     def section(heading: str, items: list[str], between: str = "\n") -> None:
@@ -72,40 +110,18 @@ def to_markdown(collection: Collection, inquiry_id: str) -> str:
 
     if inquiry.note:
         parts.append(_text(inquiry.note))
-    if when := inquiry.when:
-        parts.append(f"**When:** {when.start}" + (f" to {when.end}" if when.end else ""))
+    if inquiry.when:
+        parts.append(f"**When:** {inquiry.when.text}")
     if inquiry.where:
         parts.append(f"**Where:** {_text(inquiry.where)}")
-
-    exhibits = []
-    for exhibit in inquiry.exhibits:
-        part = f", {_text(exhibit.part, 2)}" if exhibit.part else ""
-        exhibits.append(f"- {exhibit.letter}. {_source(collection, exhibit.target)}{part}")
-    section("Exhibits", exhibits)
+    section("Exhibits", _exhibits(collection, inquiry))
     lines = [_numbered(number, line) for number, line in enumerate(inquiry.lines, 1)]
     section("Questions and answers", lines, "\n\n")
     if inquiry.conclusion:
-        section("Conclusion", [_text(inquiry.conclusion)])
+        heading = "Conclusion" if label == "complete" else f"Conclusion ({label})"
+        section(heading, [_text(inquiry.conclusion)])
     problems = checks.problems(collection, inquiry_id)
     section("Problems", [f"- {_text(problem.message, 2)}" for problem in problems])
-
-    numbers = {line.id: f"Line {number}" for number, line in enumerate(inquiry.lines, 1)}
-    numbers[""] = "Whole inquiry"
-    comments = []
-    for comment in inquiry.comments:
-        about = numbers.get(comment.line, "Deleted line")
-        by = f", {_text(comment.by)}" if comment.by else ""
-        comments.append(f"- {about}{by}: {_text(comment.text, 2)}")
-    section("Review comments", comments)
-
-    documents, inquiries = checks.cited(collection, inquiry_id)
-    others = sorted(inquiries - {inquiry_id}, key=lambda i: (collection.inquiries[i].title, i))
-    basis = [
-        f"- Inquiry “{_text(collection.inquiries[i].title)}” "
-        f"({checks.state_of(collection, i).label})"
-        for i in others
-    ]
-    for i in sorted(documents, key=lambda i: (collection.documents[i].title, i)):
-        basis.append(f"- {_source(collection, i)}")
-    section("Rests on", basis)
+    section("Review comments", _comments(inquiry))
+    section("Rests on", _basis(collection, inquiry_id))
     return "\n\n".join(parts) + "\n"

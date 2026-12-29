@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from corroborate import store
+from corroborate.model import Exhibit, Inquiry, new_id
 from corroborate.web import documents
 from corroborate.web.app import create_app
 
@@ -34,6 +35,11 @@ def saved(client):
     return list(store.load_collection(client.app.state.root).documents.values())
 
 
+def version(client):
+    """What the change form of the only document holds."""
+    return store.version_of(saved(client)[0])
+
+
 def snapshot(root):
     return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
@@ -46,7 +52,7 @@ def test_add_and_change_a_document(client):
     assert (document.title, document.source_id, document.sha256) == ("Flight log", "X-1", "")
     assert "Flight log" in client.get("/documents").text
 
-    change = {"title": "Log", "revision": "1"}
+    change = {"title": "Log", "version": version(client)}
     assert post(client, f"/documents/{document.id}", change).status_code == 200
     assert saved(client)[0].title == "Log"
     assert post(client, f"/documents/{document.id}", change).status_code == 409  # stale page
@@ -75,7 +81,7 @@ def test_chosen_file_is_hashed_and_wins_over_a_typed_hash(client):
     [document] = saved(client)
     assert (document.sha256, document.sha256_date) == (HASH, TODAY)
     # Only the collection's own files exist: the upload was not kept.
-    assert all(p.suffix == ".toml" for p in client.app.state.root.rglob("*") if p.is_file())
+    assert all(p.suffix == ".toml" or p.name == ".lock" for p in client.app.state.root.rglob("*") if p.is_file())
 
 
 def test_typed_hash_and_its_date(client):
@@ -84,16 +90,16 @@ def test_typed_hash_and_its_date(client):
     path = f"/documents/{document.id}"
     assert (document.sha256, document.sha256_date) == (HASH, "2020-01-02")
 
-    def change(revision, sha256, day):
-        fields = {"title": "a", "revision": revision, "sha256": sha256, "sha256_date": day}
+    def change(sha256, day):
+        fields = {"title": "a", "version": version(client), "sha256": sha256, "sha256_date": day}
         post(client, path, fields)
         return saved(client)[0].sha256_date
 
-    assert change("1", HASH, "") == ""  # same hash, date removed on purpose
-    assert change("2", "1" * 64, "") == TODAY
-    assert change("3", "", TODAY) == ""  # no hash, no date
-    post(client, path, {"title": "a", "revision": "4", "sha256": HASH, "sha256_date": "2020-01-02"})
-    assert change("5", "2" * 64, "2020-01-02") == TODAY  # the old date was left in the box
+    assert change(HASH, "") == ""  # same hash, date removed on purpose
+    assert change("1" * 64, "") == TODAY
+    assert change("", TODAY) == ""  # no hash, no date
+    change(HASH, "2020-01-02")
+    assert change("2" * 64, "2020-01-02") == TODAY  # the old date was left in the box
 
 
 def test_check_a_file(client):
@@ -121,3 +127,31 @@ def test_hash_limit(client):
     response = post(client, "/documents", {"title": "a"}, too_big)
     assert response.status_code == 400 and "another tool" in response.text
     assert saved(client) == []
+
+
+def test_choosing_another_file_does_not_silently_replace_the_hash(client):
+    post(client, "/documents", {"title": "a"}, BYTES)
+    [document] = saved(client)
+    path = f"/documents/{document.id}"
+    form = {"title": "a", "version": version(client), "sha256": HASH}
+    refused = post(client, path, form, b"another file")
+    assert refused.status_code == 400 and "differs" in refused.text
+    assert saved(client)[0].sha256 == HASH
+    assert post(client, path, form | {"replace_hash": "yes"}, b"another file").status_code == 200
+    assert saved(client)[0].sha256 == hashlib.sha256(b"another file").hexdigest()
+
+
+def test_delete_only_what_nothing_cites(client):
+    post(client, "/documents", {"title": "a"})
+    post(client, "/documents", {"title": "b"})
+    cited, spare = saved(client)
+    exhibit = Exhibit(letter="A", target=cited.id)
+    store.save_record(client.app.state.root, Inquiry(id=new_id("inq"), title="q", exhibits=[exhibit]))
+
+    def delete(document):
+        data = {"token": client.app.state.token, "version": store.version_of(document)}
+        return client.post(f"/documents/{document.id}/delete", data=data)
+
+    assert delete(cited).status_code == 400
+    assert delete(spare).status_code == 200
+    assert [d.id for d in saved(client)] == [cited.id]

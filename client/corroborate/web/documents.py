@@ -9,8 +9,8 @@ from fastapi.responses import RedirectResponse
 from starlette.datastructures import FormData, UploadFile
 
 from corroborate import checks, store
-from corroborate.model import MAX_ZIP_BYTES, Document, new_id
-from corroborate.web.common import get_or_404, load, render
+from corroborate.model import MAX_ZIP_BYTES, Document, by_title, new_id
+from corroborate.web.common import chosen_file, get_or_404, load, render
 
 router = APIRouter()
 
@@ -32,38 +32,43 @@ def hash_file(stream: BinaryIO, limit: int = MAX_HASH_BYTES) -> str:
     return digest.hexdigest()
 
 
-def file_matches(recorded: str, stream: BinaryIO) -> bool:
-    return hash_file(stream) == recorded
-
-
-def _chosen_file(form: FormData) -> UploadFile | None:
-    upload = form.get("file")
-    # A file box left empty still arrives, with no name.
-    return upload if isinstance(upload, UploadFile) and upload.filename else None
-
-
-def _read_upload(upload: UploadFile, reader):
-    """reader(stream), then drop the upload. Its name and bytes are kept nowhere."""
+def _hash_upload(upload: UploadFile) -> str:
+    """Hash it, then drop it. Its name and bytes are kept nowhere."""
     try:
-        return reader(upload.file)
+        return hash_file(upload.file)
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
     finally:
         upload.file.close()
 
 
-def _fields(form: FormData, old_hash: str = "", old_date: str = "") -> dict[str, str]:
-    values = {name: str(form.get(name, "")).strip() for name in FIELDS}
-    values["sha256"] = values["sha256"].lower()
-    upload = _chosen_file(form)
+def _hash_and_date(
+    values: dict[str, str], upload: UploadFile | None, old_hash: str, old_date: str
+) -> None:
+    """A chosen file wins over a typed hash, and a new hash is dated today."""
+    today = date.today().isoformat()
     if upload:
-        values["sha256"] = _read_upload(upload, hash_file)
-        values["sha256_date"] = date.today().isoformat()
+        values["sha256"] = _hash_upload(upload)
+        values["sha256_date"] = today
     elif not values["sha256"]:
         values["sha256_date"] = ""
     elif values["sha256"] != old_hash and values["sha256_date"] in ("", old_date):
         # The box still holds the old hash's date, which is not true of the new one.
-        values["sha256_date"] = date.today().isoformat()
+        values["sha256_date"] = today
+
+
+def _fields(form: FormData, old_hash: str = "", old_date: str = "") -> dict[str, str]:
+    values = {name: str(form.get(name, "")).strip() for name in FIELDS}
+    values["sha256"] = values["sha256"].lower()
+    upload = chosen_file(form)
+    _hash_and_date(values, upload, old_hash, old_date)
+    # Choosing a file here looks much like checking one, so it must not replace a hash unasked.
+    if upload and old_hash and values["sha256"] != old_hash and not form.get("replace_hash"):
+        raise HTTPException(
+            400,
+            "This file differs from the one that was cited, so nothing was saved. "
+            "To record this file instead, also tick “Replace the recorded hash”.",
+        )
     return values
 
 
@@ -74,13 +79,19 @@ def _page(request: Request, document_id: str, result: str = ""):
         (collection.inquiries[i], checks.state_of(collection, i).label)
         for i in checks.cited_by(collection, document_id)
     ]
-    return render(request, "document.html", document=document, citing=citing, result=result)
+    return render(
+        request,
+        "document.html",
+        document=document,
+        version=store.version_of(document),
+        citing=citing,
+        result=result,
+    )
 
 
 @router.get("/documents")
-def documents(request: Request):
-    records = load(request).documents.values()
-    ordered = sorted(records, key=lambda d: (d.title.lower(), d.id))
+def list_documents(request: Request):
+    ordered = by_title(load(request).documents.values())
     return render(request, "documents.html", documents=ordered, document=None)
 
 
@@ -101,21 +112,26 @@ async def update(request: Request, document_id: str):
     old = get_or_404(load(request).documents, document_id)
     form = await request.form()
     # Built new, not assigned field by field: the hash and its date are checked together.
-    document = Document(
-        id=old.id,
-        revision=form.get("revision", ""),
-        **_fields(form, old.sha256, old.sha256_date),
-    )
-    store.save_record(request.app.state.root, document)
+    fields = _fields(form, old.sha256, old.sha256_date)
+    document = Document(id=old.id, revision=old.revision, **fields)
+    store.save_record(request.app.state.root, document, form.get("version", ""))
     return RedirectResponse(f"/documents/{document.id}", 303)
+
+
+@router.post("/documents/{document_id}/delete")
+async def delete(request: Request, document_id: str):
+    get_or_404(load(request).documents, document_id)
+    version = (await request.form()).get("version", "")
+    store.delete_record(request.app.state.root, document_id, version)
+    return RedirectResponse("/documents", 303)
 
 
 @router.post("/documents/{document_id}/check")
 async def check(request: Request, document_id: str):
     document = get_or_404(load(request).documents, document_id)
-    upload = _chosen_file(await request.form())
+    upload = chosen_file(await request.form())
     if not document.sha256 or not upload:
         raise HTTPException(400, "Choose a file to compare with a recorded hash.")
-    if _read_upload(upload, lambda stream: file_matches(document.sha256, stream)):
+    if _hash_upload(upload) == document.sha256:
         return _page(request, document_id, "This file matches the one that was cited.")
     return _page(request, document_id, "This file differs from the one that was cited.")

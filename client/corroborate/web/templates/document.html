@@ -37,8 +37,26 @@
   <h2>Change</h2>
   <form method="post" action="/documents/{{ document.id }}" enctype="multipart/form-data">
     {% include "_token.html" %}
-    <input type="hidden" name="revision" value="{{ document.revision }}">
+    <input type="hidden" name="version" value="{{ version }}">
     {% include "_document_form.html" %}
+    {% if document.sha256 %}
+      <label><input type="checkbox" name="replace_hash" value="yes"> Replace the recorded hash
+        (needed if the file chosen above differs from it)</label>
+    {% endif %}
     <button>Save document</button>
   </form>
+
+  <h2>Delete</h2>
+  {% if citing %}
+    <p class="muted">A document that an inquiry cites cannot be deleted.</p>
+  {% else %}
+    <details>
+      <summary>Delete this document…</summary>
+      <form method="post" action="/documents/{{ document.id }}/delete">
+        {% include "_token.html" %}
+        <input type="hidden" name="version" value="{{ version }}">
+        <button>Yes, delete it for good</button>
+      </form>
+    </details>
+  {% endif %}
 {% endblock %}

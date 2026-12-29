@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import errno
 import socket
 import sys
 import threading
@@ -46,7 +47,8 @@ def _open_collection(folder: Path | None, sample: bool) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="corroborate", description="Connect documents and record why.")
+    description = "Connect documents and record why."
+    parser = argparse.ArgumentParser(prog="corroborate", description=description)
     help_text = "collection folder (default: in your home folder)"
     parser.add_argument("--collection", type=Path, help=help_text)
     parser.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: {DEFAULT_PORT})")
@@ -61,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         root = _open_collection(args.collection, args.sample)
         sock = _listen(args.port)
     except (store.StoreError, OSError) as error:
+        if isinstance(error, OSError) and error.errno == errno.EADDRINUSE:
+            error = f"port {args.port} is already in use. Leave --port out to take a free one."
         print(f"corroborate: {error}", file=sys.stderr)
         return 1
 
@@ -73,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
 
-    config = uvicorn.Config(create_app(root, port), access_log=False, log_level="warning", ws="none")
+    app = create_app(root, port)
+    config = uvicorn.Config(app, access_log=False, log_level="warning", ws="none")
     with contextlib.suppress(KeyboardInterrupt):
         uvicorn.Server(config).run(sockets=[sock])
     return 0

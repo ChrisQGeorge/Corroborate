@@ -26,11 +26,11 @@ class Browser:
         return response
 
     def post(self, page, path, data=None, files=None):
-        """Sends the token and revision found on `page`. Returns where we end up."""
+        """Sends the token and version found on `page`. Returns where we end up."""
         text = self.get(page).text
         fields = {"token": re.search(r'name="token" value="([^"]+)"', text)[1]}
-        if revision := re.search(r'name="revision" value="(\d+)"', text):
-            fields["revision"] = revision[1]
+        if version := re.search(r'name="version" value="([0-9a-f]+)"', text):
+            fields["version"] = version[1]
         response = self.client.post(path, data={**fields, **(data or {})}, files=files)
         assert response.status_code == 200, response.text
         return response
@@ -46,9 +46,9 @@ def add_inquiry(browser, title, cites, answer, when):
     edit = f"/inquiries/{inquiry_id}/edit"
     path = f"/inquiries/{inquiry_id}"
     browser.post(edit, path, {"title": title, "conclusion": "It is.", "when_start": when})
-    browser.post(edit, f"{path}/exhibits", {"target": cites, "part": "page 1"})
-    line = {"question": "Is it so?", "answer": answer, "exhibits": "A"}
-    browser.post(edit, f"{path}/lines", line)
+    browser.post(edit, path, {"new_target": cites, "new_part": "page 1"})
+    line = {"new_question": "Is it so?", "new_answer": answer, "new_exhibits": "A"}
+    browser.post(edit, path, line)
     return inquiry_id
 
 
@@ -71,11 +71,12 @@ def walk(browser, other, root, other_root):
 
     edit = f"/inquiries/{first}/edit"
     line_id = re.search(r'id="(ln-[0-9a-f]+)"', browser.get(edit).text)[1]
-    filled = {"question": "Is it so?", "answer": "Yes", "exhibits": "A"}
-    browser.post(edit, f"/inquiries/{first}/lines/{line_id}", filled)
+    filled = {f"question-{line_id}": "Is it so?", f"answer-{line_id}": "Yes",
+              f"exhibits-{line_id}": "A"}
+    browser.post(edit, f"/inquiries/{first}", filled)
     assert "badge-complete" in browser.get(second_page).text
 
-    browser.post(edit, f"/inquiries/{first}/withdraw", {"withdrawn": "yes"})
+    browser.post(edit, f"/inquiries/{first}", {"action": "withdraw"})
     assert "badge-basis-withdrawn" in browser.get(second_page).text
     assert len(records(root)) == 5  # nothing was deleted
 
@@ -95,7 +96,7 @@ def walk(browser, other, root, other_root):
     preview = other.post("/import", "/import", files=upload).text
     import_id = re.search(r'name="import_id" value="([0-9a-f]+)"', preview)[1]
     done = other.post("/import", "/import/apply", {"import_id": import_id})
-    assert "Records written: 5" in done.text
+    assert "Added: 5." in done.text
     assert records(other_root) == records(root)
     assert "badge-basis-withdrawn" in other.get(second_page).text
 

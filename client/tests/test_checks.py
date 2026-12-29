@@ -1,4 +1,4 @@
-from corroborate.checks import cited, cited_by, find_cycle, problems, state_of
+from corroborate.checks import cited_by, new_circle, problems, rests_on, state_of
 from corroborate.model import Collection, Comment, Document, Exhibit, Inquiry, Line
 
 DOC = f"doc-{1:016x}"
@@ -61,9 +61,9 @@ def test_missing_citations_are_reported_at_any_depth():
     assert state_of(found, iid(2)).label == "basis missing"
 
 
-def test_cited_and_cited_by():
+def test_rests_on_and_cited_by():
     found = collection(inquiry(1, DOC), inquiry(2, iid(1)), inquiry(3, iid(2), iid(9)))
-    assert cited(found, iid(3)) == ({DOC}, {iid(1), iid(2), iid(3)})
+    assert rests_on(found, iid(3)) == ({DOC}, {iid(1), iid(2), iid(3)})
     assert cited_by(found, iid(1)) == [iid(2)]
     assert cited_by(found, DOC) == [iid(1)]
 
@@ -83,39 +83,54 @@ def test_form_problems():
         "no-conclusion",
         "orphan-comment",
     ]
-    undefined = problems(found, iid(2))[0]
-    assert (undefined.line, undefined.letter) == ("ln-00000001", "B")
+    assert problems(found, iid(2))[0].message == "Line 1 uses exhibit B, which does not exist."
 
 
 def test_cycle_of_one_and_of_three():
     alone = collection(inquiry(1, iid(1)))
-    assert find_cycle(alone.inquiries) == [iid(1)]
+    assert new_circle({}, alone.inquiries) == (iid(1), iid(1))
     assert codes(alone, 1) == ["cycle"]
+    assert state_of(alone, iid(1)).label == "circular"
 
-    # 4 leads into the ring but is not part of it.
+    # 4 leads into the ring but is not part of it. It still rests on a circle.
     ring = collection(
         inquiry(4, iid(1)), inquiry(1, iid(2)), inquiry(2, iid(3)), inquiry(3, iid(1))
     )
-    assert find_cycle(ring.inquiries) == [iid(1), iid(2), iid(3)]
+    assert new_circle({}, ring.inquiries) == (iid(1), iid(2))
+    assert new_circle(ring.inquiries, ring.inquiries) is None  # nothing was added
     assert "cycle" in codes(ring, 1)
     assert "cycle" not in codes(ring, 4)
+    assert state_of(ring, iid(4)).label == "circular"
 
 
 def test_hand_made_cycle_does_not_hang():
     found = collection(inquiry(1, iid(2), gap=True), inquiry(2, iid(1)))
     assert state_of(found, iid(1)).hypotheses == []  # its own gap is not its basis
     assert state_of(found, iid(2)).hypotheses == [iid(1)]
-    assert cited(found, iid(1)) == (set(), {iid(1), iid(2)})
+    assert rests_on(found, iid(1)) == (set(), {iid(1), iid(2)})
 
 
 def test_shared_basis_is_not_a_cycle():
     found = collection(inquiry(1), inquiry(2, iid(1)), inquiry(3, iid(1), iid(2)))
-    assert find_cycle(found.inquiries) == []
+    assert new_circle({}, found.inquiries) is None
+    assert state_of(found, iid(3)).label == "complete"
+
+
+def test_unfinished_is_not_complete_at_any_depth():
+    empty = Inquiry(id=iid(1), title="Just started")
+    found = collection(empty, inquiry(2, iid(1)), inquiry(3, iid(2)))
+    for n in (1, 2, 3):
+        assert state_of(found, iid(n)).label == "unfinished"
+        assert state_of(found, iid(n)).unfinished == [iid(1)]
+
+    used_missing = Line(id="ln-00000001", question="Q?", answer="Yes", exhibits=["Z"])
+    broken = collection(inquiry(1, lines=[used_missing]))
+    assert state_of(broken, iid(1)).label == "unfinished"
 
 
 def test_long_chain():
     chain = [inquiry(1, gap=True)] + [inquiry(n, iid(n - 1)) for n in range(2, 2001)]
     found = collection(*reversed(chain))
-    assert find_cycle(found.inquiries) == []
     assert state_of(found, iid(2000)).hypotheses == [iid(1)]
+    assert not state_of(found, iid(2000)).circular
     assert codes(found, 2000) == []

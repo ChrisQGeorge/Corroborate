@@ -4,35 +4,51 @@
 {% block content %}
   <h1>Import</h1>
   {% if message %}<p class="warning">{{ message }}</p>{% endif %}
-  {% if written is defined and written is not none %}
-    <p class="note">Import finished. Records written: {{ written }}.</p>
+  {% if added is defined and added is not none %}
+    <p class="note">Import finished. Added: {{ added }}. Replaced: {{ replaced }}.
+      {% if kept %}Your copy was kept for {{ kept }}.{% endif %}</p>
   {% endif %}
 
   {% if plan %}
-    <p>Nothing has been written yet. The title, licence and note of this collection stay as they are.</p>
+    <p>Nothing has been written yet.</p>
     <form method="post" action="/import/apply">
       {% include "_token.html" %}
       <input type="hidden" name="import_id" value="{{ import_id }}">
 
-      <h2>New ({{ plan.new|length }})</h2>
-      <p class="muted">All of these are added.</p>
-      <ul>
-        {% for id in plan.new %}<li>{{ kind(id) }}: {{ records[id].title }}</li>{% endfor %}
-      </ul>
+      {% if plan.take_info %}
+        <p class="note">This collection is empty, so it also takes the zip's title, licence and note:
+          {{ [info.title, info.licence, info.note]|select|join(" · ") }}</p>
+      {% endif %}
 
-      <h2>Changed ({{ plan.changed|length }})</h2>
-      <p class="muted">Your copy stays unless you tick it. Newer and older are only a hint,
-        so read the changes: lines with - are yours, lines with + are from the zip.</p>
-      {% for change in plan.changed %}
-        <h3>{{ kind(change.id) }}: {{ change.title }}</h3>
-        <p>The zip's copy: {{ change.relation }}
-          (revision {{ change.incoming_revision }}, yours {{ change.local_revision }}).</p>
-        <pre class="diff">{{ change.diff|join("\n") }}</pre>
-        <label><input type="checkbox" name="replace" value="{{ change.id }}"> Replace my copy</label>
-      {% endfor %}
+      {% if new %}
+        <h2>New ({{ new|length }})</h2>
+        <p class="muted">All of these are added. Open one to read it.</p>
+        {% for id, title, parts in new %}
+          <details>
+            <summary>{{ kind(id) }}: {{ title }}</summary>
+            <dl>{% for name, text in parts.values() %}<dt>{{ name }}</dt><dd class="text">{{ text }}</dd>{% endfor %}</dl>
+          </details>
+        {% endfor %}
+      {% endif %}
+
+      {% if plan.changed %}
+        <h2>Changed ({{ plan.changed|length }})</h2>
+        <p class="muted">Your copy stays unless you tick “Replace my copy”. “Newer” and “older” are only a hint.</p>
+        {% for change in plan.changed %}
+          <h3>{{ kind(change.id) }}: {{ change.title }}</h3>
+          <p>The zip's copy: {{ change.relation }}.</p>
+          <table>
+            <tr><th></th><th>Yours</th><th>From the zip</th></tr>
+            {% for name, mine, theirs in change.fields %}
+              <tr><th>{{ name }}</th><td class="text">{{ mine or "(nothing)" }}</td><td class="text">{{ theirs or "(nothing)" }}</td></tr>
+            {% endfor %}
+          </table>
+          <label><input type="checkbox" name="replace" value="{{ change.id }}"> Replace my copy</label>
+        {% endfor %}
+      {% endif %}
 
       <p>Already the same: {{ plan.same|length }}.</p>
-      {% if plan.new or plan.changed %}
+      {% if new or plan.changed or plan.take_info %}
         <button>Import</button>
       {% else %}
         <p>There is nothing to import.</p>

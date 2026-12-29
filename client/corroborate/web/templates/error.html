@@ -3,5 +3,7 @@
 {% block content %}
   <h1>That did not work</h1>
   <p class="warning">{{ message }}</p>
-  <p><a href="/">Back to the start page</a></p>
+  <p>Your browser's Back button usually keeps what you typed.</p>
+  <p>{% if back %}<a href="{{ back }}">Reload the page you came from</a> · {% endif %}
+    <a href="/">Start page</a></p>
 {% endblock %}

@@ -35,7 +35,7 @@ def empty(tmp_path):
 
 
 def files(root) -> dict[str, bytes]:
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != ".lock"}
 
 
 def preview(root, data):
@@ -83,7 +83,7 @@ def test_changes_are_shown_and_only_chosen_ones_replaced(root, empty):
     assert not plan.new and set(plan.same) == {SPARE, TWO}
     change = next(c for c in plan.changed if c.id == ONE)
     assert (change.relation, change.local_revision, change.incoming_revision) == ("newer", 1, 2)
-    assert any(row.startswith("+") and "The 21st." in row for row in change.diff)
+    assert ("Line 1", "", "Which day?\nAnswer: The 21st.\nExhibits: none") in change.fields
 
     before = files(empty)
     assert transfer.apply_import(empty, incoming, plan, set()) == []

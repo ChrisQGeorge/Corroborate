@@ -87,9 +87,9 @@ def test_downloads_hold_the_inquiry_and_what_it_cites(client, root):
 
     markdown = client.get(f"/inquiries/{top.id}/export.md")
     assert markdown.text.startswith("# Top")
-    assert markdown.headers["content-disposition"] == f'attachment; filename="{top.id}.md"'
+    assert markdown.headers["content-disposition"] == f'attachment; filename="top-{top.id}.md"'
     single = client.get(f"/inquiries/{top.id}/export.zip")
-    assert single.headers["content-disposition"] == f'attachment; filename="{top.id}.zip"'
+    assert single.headers["content-disposition"] == f'attachment; filename="top-{top.id}.zip"'
     assert zip_names(single) == one
     whole = client.get("/export.zip")
     assert whole.headers["content-disposition"] == 'attachment; filename="collection.zip"'
@@ -127,7 +127,7 @@ def test_import_into_an_empty_collection_gives_identical_records(client, root, t
     done = confirm(other, page)
 
     assert done.status_code == 303
-    assert "Records written: 3." in other.get(done.headers["location"]).text
+    assert "Added: 3." in other.get(done.headers["location"]).text
     records = {name: data for name, data in files(root).items() if "/" in name}
     assert {n: d for n, d in files(tmp_path / "other").items() if "/" in n} == records
 

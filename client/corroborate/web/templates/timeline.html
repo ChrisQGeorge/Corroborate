@@ -7,7 +7,7 @@
   <ul>
     {% for entry in entries %}
       <li>
-        <strong>{{ entry.when.start }}{% if entry.when.end %} to {{ entry.when.end }}{% endif %}</strong>
+        <strong>{{ entry.when.text }}</strong>
         <a href="/inquiries/{{ entry.inquiry_id }}">{{ entry.title }}</a>
         {{ badge(entry.label) }}
         {% if entry.where %}<div class="muted">{{ entry.where }}</div>{% endif %}

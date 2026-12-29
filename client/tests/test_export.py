@@ -39,10 +39,10 @@ def test_shape_of_an_export():
 
     text = to_markdown(both, ONE)
     assert text.startswith("# When was it taken?\n\n**Status:** hypothesis.\n")
-    assert f"- A. {link}, page 2" in text
+    assert f"- A. {link} (part: page 2)" in text
     assert "1. What do you see?\n\n   A pool. (Exhibits: A)" in text
     assert "2. Which day?\n\n   **Open gap.**" in text
-    assert "## Conclusion\n\nDecember." in text
+    assert "## Conclusion (hypothesis)\n\nDecember." in text
     assert "- Line 2, R: Check the log." in text
     assert f"## Rests on\n\n- {link}" in text
 
