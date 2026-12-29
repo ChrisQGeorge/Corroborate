@@ -1,0 +1,79 @@
+"""Builds the web application: protections, static files, pages and error pages."""
+
+import secrets
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import Response
+from pydantic import ValidationError
+from starlette.exceptions import HTTPException
+from starlette.formparsers import MultiPartParser
+
+from corroborate import store
+from corroborate.web import inquiries, security
+from corroborate.web.common import render
+
+# FastAPI can export telemetry, and an environment variable can switch that on.
+# This app sends nothing anywhere, so all of it is off.
+NO_TELEMETRY = dict.fromkeys(
+    ("tracing", "metrics", "logs", "operation_spans", "auto_configure"), False
+)
+
+# Keep uploads in memory: past 1 MiB, Starlette would write them to a temporary file.
+MultiPartParser.spool_max_size = security.MAX_BODY_BYTES
+
+# What the form calls each field, for messages about what was typed.
+LABELS = {
+    "url": "Web address",
+    "date": "Date",
+    "sha256": "SHA-256",
+    "sha256_date": "Day the hash was taken",
+    "title": "Title",
+    "question": "Question",
+    "text": "Comment",
+    "where": "Where",
+    "start": "When (from)",
+    "end": "When (to)",
+}
+
+
+def _error_pages(app: FastAPI) -> None:
+    def show(request: Request, status: int, message: str) -> Response:
+        # The page that sent the form, if it was one of ours.
+        own = f"http://127.0.0.1:{app.state.port}/"
+        came_from = request.headers.get("referer", "")
+        back = came_from if came_from.startswith(own) else ""
+        return render(request, "error.html", status, message=message, back=back)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, error):
+        return show(request, error.status_code, error.detail)
+
+    @app.exception_handler(store.StoreError)
+    async def store_error(request, error):
+        return show(request, 409 if isinstance(error, store.StaleError) else 400, str(error))
+
+    @app.exception_handler(ValidationError)
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, error):
+        return show(request, 400, "; ".join(store.explain(e, LABELS) for e in error.errors()))
+
+
+def create_app(root: Path, port: int) -> FastAPI:
+    app = FastAPI(
+        # The built-in API pages load scripts from other sites.
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        dependencies=[Depends(security.require_token)],
+        telemetry=NO_TELEMETRY,
+    )
+    app.state.root = root
+    app.state.port = port
+    app.state.token = secrets.token_urlsafe(32)  # new at every launch
+    app.state.pending_import = None
+    security.install(app)
+    app.include_router(inquiries.router)
+    _error_pages(app)
+    return app
