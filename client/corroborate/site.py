@@ -11,7 +11,7 @@ from pathlib import Path
 import jinja2
 
 from . import checks, review, store, timeline, transfer
-from .model import DOCUMENT_ID, INQUIRY_ID, Collection, CollectionInfo, by_title
+from .model import DOCUMENT_ID, INQUIRY_ID, Collection, CollectionInfo, by_title, printable
 
 _HERE = Path(__file__).parent
 # The second folder is for _badge.html and _status.html, which the app also uses.
@@ -19,7 +19,7 @@ _templates = jinja2.Environment(
     loader=jinja2.FileSystemLoader([_HERE / "site_templates", _HERE / "web" / "templates"]),
     autoescape=True,
 )
-_LIST = ".corroborate-site"  # in the output folder: the files this tool wrote there
+LIST = ".corroborate-site"  # in the output folder: the files this tool wrote there
 # The only names it will ever delete, whatever the list says.
 _OURS = (
     rf"index\.html|timeline\.html|style\.css|collection\.zip"
@@ -41,12 +41,15 @@ def _render(name: str, **context) -> bytes:
     return _templates.get_template(name).render(context).encode("utf-8")
 
 
-def _inquiry_page(shown: Collection, inquiry_id: str, approvers: list[str], preview: bool) -> bytes:
+def _inquiry_page(
+    shown: Collection, inquiry_id: str, approvers: list[str], preview: bool, reason: str
+) -> bytes:
     _, under = checks.rests_on(shown, inquiry_id)
     return _render(
         "inquiry.html",
         up="../",
         preview=preview,
+        reason=reason,
         collection=shown,
         inquiry=shown.inquiries[inquiry_id],
         state=checks.state_of(shown, inquiry_id),
@@ -69,7 +72,9 @@ def _document_page(shown: Collection, document_id: str, preview: bool) -> bytes:
     )
 
 
-def _pages(shown: Collection, published: review.Publication, preview: bool) -> dict[str, bytes]:
+def _pages(
+    shown: Collection, published: review.Publication, preview: bool, reasons: dict[str, str]
+) -> dict[str, bytes]:
     """Every file of the site, by its name inside the output folder."""
     listed = by_title(shown.inquiries.values())
     pages = {
@@ -79,6 +84,7 @@ def _pages(shown: Collection, published: review.Publication, preview: bool) -> d
             preview=preview,
             info=shown.info,
             listed=[(i, checks.state_of(shown, i.id).label) for i in listed],
+            reasons=reasons,
             documents=by_title(shown.documents.values()),
         ),
         "timeline.html": _render(
@@ -91,7 +97,8 @@ def _pages(shown: Collection, published: review.Publication, preview: bool) -> d
     }
     for inquiry_id in shown.inquiries:
         approvers = published.approvers.get(inquiry_id, [])
-        page = _inquiry_page(shown, inquiry_id, approvers, preview)
+        reason = reasons.get(inquiry_id, "")
+        page = _inquiry_page(shown, inquiry_id, approvers, preview, reason)
         pages[f"inquiries/{inquiry_id}.html"] = page
     for document_id in shown.documents:
         pages[f"documents/{document_id}.html"] = _document_page(shown, document_id, preview)
@@ -109,7 +116,7 @@ def _old_files(root: Path, out: Path) -> list[str]:
     try:
         if not out.exists() or not any(out.iterdir()):
             return []
-        return store._read(out / _LIST).decode("utf-8").splitlines()
+        return store._read(out / LIST).decode("utf-8").splitlines()
     except (OSError, ValueError):
         raise store.StoreError(
             f"{out} is not empty and was not made by this command. Choose another folder."
@@ -120,7 +127,7 @@ def _replace(out: Path, old: list[str], pages: dict[str, bytes]) -> None:
     """Swap the old site for the new one. No folder and no file of anyone else's is removed."""
 
     def write_list(names) -> None:
-        store._write(out / _LIST, "".join(f"{name}\n" for name in sorted(names)).encode())
+        store._write(out / LIST, "".join(f"{name}\n" for name in sorted(names)).encode())
 
     ours = {name for name in old if re.fullmatch(_OURS, name)}
     write_list(ours | pages.keys())  # first, so a build cut short can still be cleaned up
@@ -141,16 +148,23 @@ def build(root: Path, out: Path, trust_path: Path, preview: bool) -> list[str]:
     preview shows everything, reviewed or not, with a warning on every page.
     """
     old = _old_files(root, out)
+    index = out / "index.html"
+    if preview and index.is_file() and b'content="noindex"' not in index.read_bytes():
+        raise store.StoreError(f"{out} holds a published site. Put the preview in another folder.")
     collection = store.load_collection(root)
     for error in collection.errors:
-        print(f"Left out: {error.file}: {error.message}", file=sys.stderr)
+        print(printable(f"Left out: {error.file}: {error.message}"), file=sys.stderr)
+    reasons = {}
     if preview:
         published = review.Publication()
+        if trust_path.is_file():  # with a trust list, say what publishing would leave out
+            verdicts = review.judge(root, collection, review.load_trust(trust_path, root))
+            reasons = {i: v.reason for i, v in verdicts.items() if v.reason}
         shown = collection.model_copy(update={"errors": []})
     else:
         trust = review.load_trust(trust_path, root)
         published = review.publication(root, collection, trust)
         shown = _visible(collection, published, trust)
-    pages = _pages(shown, published, preview)  # all in memory before anything is touched
+    pages = _pages(shown, published, preview, reasons)  # all in memory before anything is touched
     _replace(out, old, pages)
     return sorted(pages)

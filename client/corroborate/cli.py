@@ -12,6 +12,7 @@ from pathlib import Path
 import uvicorn
 
 from corroborate import public_cli, store
+from corroborate.model import printable
 from corroborate.web.app import create_app
 
 DEFAULT_PORT = 8765
@@ -52,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in public_cli.COMMANDS:
         return public_cli.main(argv)
     description = "Connect documents and record why."
-    parser = argparse.ArgumentParser(prog="corroborate", description=description)
+    others = "Signing and websites: corroborate site | keygen | sign | check (add --help)."
+    parser = argparse.ArgumentParser(prog="corroborate", description=description, epilog=others)
     help_text = "collection folder (default: in your home folder)"
     parser.add_argument("--collection", type=Path, help=help_text)
     parser.add_argument("--port", type=int, help=f"port on 127.0.0.1 (default: {DEFAULT_PORT})")
@@ -69,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     except (store.StoreError, OSError) as error:
         if isinstance(error, OSError) and error.errno == errno.EADDRINUSE:
             error = f"port {args.port} is already in use. Leave --port out to take a free one."
-        print(f"corroborate: {error}", file=sys.stderr)
+        print(f"corroborate: {printable(str(error))}", file=sys.stderr)
         return 1
 
     # A Windows pipe or log file may not hold every character of a folder name.

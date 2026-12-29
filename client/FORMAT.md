@@ -60,8 +60,9 @@ each other in a circle.
 
 One file: 1,000,000 bytes. One collection: 2,000 files and 50,000,000 bytes. One inquiry: 100
 exhibits, 500 lines, 1,000 comments. Short fields: 500 characters, on one line. Long fields:
-20,000 characters. Web addresses: 2,000 characters, with no control or invisible characters.
-Keys nested 32 or more deep are refused.
+20,000 characters. Web addresses: 2,000 characters, with no control or invisible characters, and no
+`name@` before the host. No text may hold control characters or the characters that reorder text on
+screen (U+202A to U+202E, U+2066 to U+2069). Keys nested 32 or more deep are refused.
 
 ## Editing by hand
 
@@ -96,4 +97,6 @@ signature <128 hex>
 ```
 
 The signature covers every line before `signature`. `record` lines are sorted and list the inquiry and
-everything it cites at any depth. The values in brackets above are explanation, not part of the file.
+everything it cites at any depth. In a `submit` or `approve` the hash is of the file's bytes. In a
+`send-back` it is of the file as it would be saved with `revision = 0` and `updated = ""`, so that
+saving again does not get past it. The values in brackets above are explanation, not part of the file.

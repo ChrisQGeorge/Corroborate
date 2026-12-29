@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from . import review, signing, site, store
+from .model import printable
 
 COMMANDS = ("site", "keygen", "sign", "check")
 
@@ -45,16 +46,20 @@ def _key_path(args) -> Path:
 
 def _site(args) -> int:
     root, out = args.collection.expanduser(), args.out.expanduser()
+    old_site = (out / site.LIST).is_file()
     try:
         files = site.build(root, out, _trust_path(args), args.preview)
     except (store.StoreError, OSError):
-        print(
-            f"The site in {out} was not updated, or only partly. "
-            "Take it down if you removed a key.",
-            file=sys.stderr,
-        )
+        if old_site:
+            print(
+                f"The site in {out} was not updated, or only partly. "
+                "Take it down if you removed a key.",
+                file=sys.stderr,
+            )
         raise
-    print(f"Wrote {len(files)} files to {out}")
+    written = sum(name.startswith("inquiries/") for name in files)
+    total = len(store.load_collection(root).inquiries)
+    print(f"Wrote {len(files)} files to {out}, with {written} of {total} inquiries.")
     return 0
 
 
@@ -77,9 +82,19 @@ def _sign(args) -> int:
     if args.inquiry not in collection.inquiries:
         raise store.StoreError("There is no such inquiry.")
     records = review.reviewed(root, collection, args.inquiry)
-    print(f"You are about to sign: {args.kind}. It covers these files:")
-    print(signing.record_lines(records), end="", flush=True)
-    private = signing.load_key(_key_path(args), getpass.getpass("Passphrase: "))
+    key = _key_path(args)
+    if not key.is_file():
+        raise store.StoreError(f"There is no key at {key}. Run: corroborate keygen")
+    inquiry = collection.inquiries[args.inquiry]
+    print(f"You are about to sign: {args.kind}.")
+    print(printable(f"Question: {inquiry.title}\nConclusion: {inquiry.conclusion or 'none'}"))
+    print("It covers these files:")
+    for path in sorted(records):
+        print(f"  {path}  {printable(collection.records[Path(path).stem].title)}")
+    if review.sent_back(collection, records, review.statements(root, args.inquiry)[0]):
+        print("Note: this content has been sent back. A site that trusts that key will not take it.")
+    sys.stdout.flush()
+    private = signing.load_key(key, getpass.getpass("Passphrase: "))
     expect = review.digest(records)
     name = review.add_statement(
         root, args.kind, args.inquiry, private, args.submission, expect=expect
@@ -101,10 +116,13 @@ def _check(args) -> int:
     for inquiry_id, verdict in sorted(verdicts.items()):
         result = f"not published: {verdict.reason}" if verdict.reason else "published"
         keys = ", ".join(key[:16] for key in verdict.approvers)
-        print(f"{inquiry_id}  {result}" + (f"  (approved by {keys})" if keys else ""))
+        approved = f"  (approved by {keys})" if keys else ""
+        title = printable(collection.inquiries[inquiry_id].title)
+        print(f"{inquiry_id}  {result}{approved}  {title}")
     if not args.inquiry and collection.errors:
         for error in collection.errors:
-            print(f"Could not check {ascii(error.file)}: {error.message}", file=sys.stderr)
+            line = f"Could not check {ascii(error.file)}: {printable(error.message)}"
+            print(line, file=sys.stderr)
         return 2
     return status
 
@@ -115,5 +133,5 @@ def main(argv: list[str]) -> int:
     try:
         return run(args)
     except (store.StoreError, OSError, ValueError) as error:
-        print(f"corroborate: {error}", file=sys.stderr)
+        print(f"corroborate: {printable(str(error))}", file=sys.stderr)
         return 2 if args.command == "check" else 1

@@ -1,3 +1,4 @@
+import base64
 import getpass
 import io
 import re
@@ -284,7 +285,7 @@ def test_commands_without_a_network(world, monkeypatch, capsys):
     where = ["--collection", str(world.root)]
     sign = ["sign", "submit", world.base.id, *where, "--key", str(key)]
     assert cli.main(sign) == 0
-    assert f"record documents/{world.doc.id}.toml" in capsys.readouterr().out
+    assert f"documents/{world.doc.id}.toml  Paper" in capsys.readouterr().out
     trust = ["--trust", str(world.trust_path)]
     assert cli.main(["check", world.base.id, *where, *trust]) == 1
     assert "needs 2 more" in capsys.readouterr().out
@@ -343,3 +344,96 @@ def test_import_page_offers_new_signatures_alone(world):
     form["import_id"] = re.search('name="import_id" value="([0-9a-f]+)"', page)[1]
     assert "Signatures added: 1." in client.post("/import/apply", data=form).text
     assert len(list(copy.glob("signatures/*/*.sig"))) == 1
+
+
+def test_send_back_survives_a_save_that_changes_nothing(world):
+    world.sign("author", "submit", world.base)
+    world.sign("ann", "send-back", world.base)
+    for record in (world.base, world.doc):  # the Save button, nothing typed
+        world.edit(record)
+    world.sign("author", "submit", world.base)
+    world.sign("ann", "approve", world.base)
+    world.sign("ben", "approve", world.base)
+    assert world.reason(world.base) == "sent back"
+
+
+def test_download_keeps_earlier_authors(world):
+    world.trust("author", "ann", "ben", "eve")
+    world.sign("eve", "submit", world.base)
+    world.edit(world.base, conclusion="Changed.")
+    world.approve(world.base)
+    site.build(world.root, world.tmp / "out", world.trust_path, False)
+    with zipfile.ZipFile(world.tmp / "out" / "collection.zip") as zipped:
+        data = [zipped.read(n) for n in zipped.namelist() if n.endswith(".sig")]
+    assert world.public("eve") in {signing.read_statement(d).key for d in data}
+
+
+@pytest.mark.parametrize("command", ["check", "site"])
+def test_hostile_collection_cannot_drive_the_terminal(world, capsys, command):
+    bad = world.root / "inquiries" / f"inq-{'0' * 16}.toml"
+    bad.write_text(f'id = "{bad.stem}"\ntitle = "t"\n"\\u001b[2K\\rpublished" = 1\n')
+    args = [command, "--collection", str(world.root), "--trust", str(world.trust_path)]
+    if command == "site":
+        args += ["--out", str(world.tmp / "out")]
+    cli.main(args)
+    shown = capsys.readouterr()
+    assert "published" in shown.err
+    assert "\x1b" not in shown.out + shown.err and "\r" not in shown.out + shown.err
+
+
+def test_key_file_is_slow_to_guess(tmp_path):
+    signing.create_key(tmp_path / "key", PASS)
+    text = (tmp_path / "key").read_text()
+    blob = base64.b64decode("".join(text.splitlines()[1:-1]))
+    assert b"bcrypt" in blob and signing.KDF_ROUNDS.to_bytes(4, "big") in blob
+    assert signing.KDF_ROUNDS >= 50
+
+
+@pytest.mark.parametrize("bad", ["\u202e", "\u2066"])
+def test_direction_overrides_are_refused(bad):
+    with pytest.raises(ValueError):
+        Document(id=new_id("doc"), title=f"a{bad}b")
+
+
+def test_url_cannot_hide_the_host_behind_a_name():
+    with pytest.raises(ValueError):
+        Document(id=new_id("doc"), title="t", url="https://real.example@other.example/x")
+    Document(id=new_id("doc"), title="t", url="https://example.org/@name?to=a@b")
+
+
+def test_preview_will_not_replace_a_published_site(world):
+    out = world.tmp / "out"
+    site.build(world.root, out, world.trust_path, False)
+    with pytest.raises(store.StoreError, match="published site"):
+        site.build(world.root, out, world.trust_path, True)
+    assert "noindex" not in (out / "index.html").read_text()
+
+
+def test_preview_says_what_publishing_would_leave_out(world):
+    site.build(world.root, world.tmp / "out", world.trust_path, True)
+    page = world.tmp / "out" / "inquiries" / f"{world.base.id}.html"
+    assert "Would not be published: no submission" in page.read_text()
+
+
+def test_import_repairs_a_damaged_signature(world):
+    world.approve(world.base)
+    good = transfer.export_zip(world.root)
+    path = next((world.root / "signatures" / world.base.id).iterdir())
+    path.write_bytes(path.read_bytes() + b"junk")
+    incoming = transfer.read_zip(good)
+    plan = transfer.plan_import(transfer.load_local(world.root), incoming)
+    transfer.apply_import(world.root, incoming, plan, set())
+    assert not world.reason(world.base)
+
+
+def test_ds_store_does_not_unpublish(world):
+    world.approve(world.base)
+    (world.root / "signatures" / world.base.id / ".DS_Store").write_bytes(b"x")
+    assert not world.reason(world.base)
+
+
+def test_sign_shows_what_it_signs_and_asks_for_no_passphrase_without_a_key(world, capsys):
+    missing = ["--key", str(world.tmp / "none")]
+    where = ["--collection", str(world.root)]
+    assert cli.main(["sign", "submit", world.base.id, *where, *missing]) == 1
+    assert "corroborate keygen" in capsys.readouterr().err

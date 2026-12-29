@@ -20,7 +20,7 @@ Three things are needed: [uv](https://docs.astral.sh/uv/) (it fetches Python if 
 terminal (PowerShell on Windows):
 
 ```
-uvx --from "git+https://github.com/ChrisQGeorge/Corroborate@client-ai-assisted#subdirectory=client" corroborate
+uvx --from "git+https://github.com/ChrisQGeorge/Corroborate@public-ai-assisted#subdirectory=client" corroborate
 ```
 
 Your browser opens on the app. Keep the terminal open while using it, and press Ctrl+C there to
@@ -54,7 +54,7 @@ The first two run a script from the internet; read that page first if that conce
 **Checked install:**
 
 ```
-git clone --branch client-ai-assisted https://github.com/ChrisQGeorge/Corroborate
+git clone --branch public-ai-assisted https://github.com/ChrisQGeorge/Corroborate
 cd Corroborate/client
 uv sync --locked
 uv run --locked corroborate
@@ -203,6 +203,9 @@ The site holds **only published inquiries** ([below](#signatures-and-approvals))
 they cite. `--preview` shows everything instead, reviewed or not, with a warning on every page: it may
 accuse someone or name a victim, so **do not publish a preview**.
 
+`site` and `check` read the trust list from `~/.corroborate/trust.toml`, or from `--trust FILE`. A
+preview made with a trust list also says why each inquiry would be left out.
+
 `SITE` must be a new or empty folder, or one an earlier run made. A later run replaces the files it
 wrote and leaves any other file alone. The files are replaced one at a time, so a visitor during a
 run can see a mix of old and new. **If a run fails, the old site may still be there**: take it down
@@ -229,7 +232,7 @@ corroborate keygen
 ```
 
 It asks for a passphrase (8 characters or more), writes the encrypted private key to
-`~/.corroborate/key.pem` and prints your public key. Give the public key to whoever runs a site. Never
+`~/.corroborate/key.pem` (or `--key FILE`, which `sign` takes too) and prints your public key. Give the public key to whoever runs a site. Never
 give anyone the private key or the passphrase. Neither can be recovered.
 
 **The people who run a site** keep their own list of who may approve, `~/.corroborate/trust.toml`,
@@ -262,12 +265,13 @@ it, 1: not all, 2: could not check).
 
 - two different keys on the trust list approved the same submission of it, and neither of them ever
   submitted it;
-- no key on the trust list sent back this exact content;
+- no key on the trust list sent back this content (saving it again with nothing changed does not
+  get past a send-back);
 - every inquiry it cites, at any depth, is published too;
 - none of its signature files is damaged or unexpected.
 
-A signature covers the exact bytes of the inquiry **and of everything it cites**. Changing any of
-them, even only saving again, voids the approvals. Removing a key from the trust list removes its
+An approval covers the exact bytes of the inquiry **and of everything it cites**. Changing any of
+them, even only saving again, voids it. Removing a key from the trust list removes its
 approvals and its send-backs at the next run of `corroborate site`. A file edited by hand must be
 saved once in the app before it can be signed.
 
@@ -282,8 +286,13 @@ saved once in the app before it can be signed.
 - Any change, including **withdrawing**, takes the inquiry and everything citing it off the site until
   it is approved again. The site cannot say "withdrawn" until that version has two approvals.
 - One trusted reviewer can block any inquiry.
+- Anyone can submit a copy of your inquiry. Approvers then have to choose a submission
+  (`--submission`), and approvals split between two do not add up.
+- A changed version, however small the change, needs new approvals but is free of earlier send-backs.
+- The download does not carry send-backs, so a site built from it by someone else does not see them.
 - Approval means two people looked. It does not mean the inquiry is true.
-- A copy of your key file can be attacked by guessing the passphrase, so choose a long one. Software
+- A copy of your key file can be attacked by guessing the passphrase (about half a second a
+  guess on one processor core, faster on special hardware), so choose a long one. Software
   on your computer that can read what you type can take both. Windows does not apply the private file
   permissions, and Windows has not been tested for this.
 - A web page cannot forbid being framed by itself: set the header above on your web server.
@@ -323,7 +332,7 @@ The libraries the app uses keep their own licences:
 |---|---|
 | MIT | annotated-doc, annotated-types, fastapi, h11, pydantic, pydantic-core, tomli-w, typing-inspection, anyio |
 | BSD-3-Clause | click, idna, Jinja2, MarkupSafe, pycparser, starlette, uvicorn, colorama (Windows only) |
-| Apache-2.0 | opentelemetry-api, python-multipart |
+| Apache-2.0 | bcrypt, opentelemetry-api, python-multipart |
 | Apache-2.0 or BSD-3-Clause | cryptography |
 | MIT-0 | cffi |
 | PSF-2.0 | typing-extensions |

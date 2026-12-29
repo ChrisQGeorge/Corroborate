@@ -1,6 +1,7 @@
 import stat
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 
 from corroborate import signing
 
@@ -32,7 +33,7 @@ def statement(private, kind="approve", **fields):
 
 def test_key_is_encrypted_private_and_never_overwritten(key, private, tmp_path):
     pem = key.read_bytes()
-    assert pem.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    assert pem.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
     assert stat.S_IMODE(key.stat().st_mode) == 0o600
     with pytest.raises(ValueError, match="Wrong passphrase"):
         signing.load_key(key, "correct horsf")
@@ -42,6 +43,19 @@ def test_key_is_encrypted_private_and_never_overwritten(key, private, tmp_path):
     with pytest.raises(ValueError, match="at least 8"):
         signing.create_key(tmp_path / "short.pem", "1234567")
     assert not (tmp_path / "short.pem").exists()
+
+
+def test_a_key_without_a_passphrase_is_refused(private, tmp_path):
+    path = tmp_path / "plain.pem"
+    path.write_bytes(
+        private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.OpenSSH,
+            serialization.NoEncryption(),
+        )
+    )
+    with pytest.raises(ValueError):
+        signing.load_key(path, PASS)
 
 
 def test_key_is_refused_inside_a_collection_or_through_a_link(tmp_path):

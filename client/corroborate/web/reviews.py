@@ -23,6 +23,7 @@ def show_reviews(request: Request, inquiry_id: str, signed: str = ""):
     except store.StoreError as error:
         problem = str(error)
     found, bad = review.statements(root, inquiry_id)
+    now = {kind: review.covers(collection, kind, records) for kind in signing.KINDS}
     covered = []  # (link, title, hash) for each file
     for path, sha in sorted(records.items()):
         kind, record_id = path.removesuffix(".toml").split("/")
@@ -40,7 +41,8 @@ def show_reviews(request: Request, inquiry_id: str, signed: str = ""):
         problem=problem,
         covered=covered,
         reviewed=review.digest(records),
-        statements=[(s.kind, s.key[:16], s.records == records) for s in found.values()],
+        statements=[(s.kind, s.key[:16], s.records == now[s.kind]) for s in found.values()],
+        sent_back=bool(records and review.sent_back(collection, records, found)),
         bad=bad,
         submissions=sorted(submissions),
         has_key=request.app.state.key.is_file(),

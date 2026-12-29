@@ -18,6 +18,8 @@ from .model import DOCUMENT_ID, INQUIRY_ID, MAX_FILE_BYTES
 
 KINDS = ("submit", "approve", "send-back")
 MIN_PASSPHRASE = 8
+# bcrypt rounds: about half a second for each guess at the passphrase of a copied key file.
+KDF_ROUNDS = 50
 
 _PATH = rf"(?:documents/{DOCUMENT_ID}|inquiries/{INQUIRY_ID})\.toml"
 _STATEMENT = re.compile(
@@ -56,10 +58,11 @@ def create_key(path: Path, passphrase: str) -> str:
     if any((folder / "collection.toml").exists() for folder in path.resolve().parents):
         raise ValueError("Keep the key outside any collection, so that it is never shared.")
     private = Ed25519PrivateKey.generate()
+    builder = serialization.PrivateFormat.OpenSSH.encryption_builder().kdf_rounds(KDF_ROUNDS)
     pem = private.private_bytes(
         serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.BestAvailableEncryption(passphrase.encode("utf-8")),
+        serialization.PrivateFormat.OpenSSH,
+        builder.build(passphrase.encode("utf-8")),
     )
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # O_EXCL fails if anything, even a link, is already there.
@@ -72,10 +75,10 @@ def load_key(path: Path, passphrase: str) -> Ed25519PrivateKey:
     """OSError if there is no readable file; ValueError if it cannot be opened with this."""
     with path.open("rb") as file:
         pem = file.read(10_000)
-    if b"BEGIN ENCRYPTED PRIVATE KEY" not in pem:
-        raise ValueError("That is not an encrypted key made by corroborate keygen.")
-    try:
-        private = serialization.load_pem_private_key(pem, passphrase.encode("utf-8"))
+    if b"BEGIN OPENSSH PRIVATE KEY" not in pem:
+        raise ValueError("That is not a key made by corroborate keygen.")
+    try:  # a key without a passphrase is refused too (TypeError)
+        private = serialization.load_ssh_private_key(pem, passphrase.encode("utf-8"))
     except (ValueError, TypeError, UnsupportedAlgorithm):
         raise ValueError("Wrong passphrase.") from None
     if not isinstance(private, Ed25519PrivateKey):

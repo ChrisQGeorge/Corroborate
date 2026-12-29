@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from . import checks, signing, store
 from .model import INQUIRY_ID, Collection, Short, Strict, Title
@@ -16,8 +16,14 @@ from .store import StoreError, explain
 NEEDED = 2  # approvals, from keys that did not submit the inquiry
 
 
+def _public_key(text: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise ValueError("a public key is 64 lower-case hex characters")
+    return text
+
+
 class TrustedKey(Strict):
-    public: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    public: Annotated[str, AfterValidator(_public_key)]
     label: Short = ""  # a private note, never published
 
 
@@ -87,6 +93,28 @@ def digest(records: dict[str, str]) -> str:
     return hashlib.sha256(signing.record_lines(records).encode()).hexdigest()
 
 
+def covers(collection: Collection, kind: str, records: dict[str, str]) -> dict[str, str]:
+    """What a statement of this kind says about reviewed() records.
+
+    A submit or approval covers the exact files. A send-back covers their content without
+    the save number and date, so saving again with nothing changed cannot shake it off.
+    """
+    if kind != "send-back":
+        return records
+    content = {}
+    for name in records:
+        record = collection.records[Path(name).stem]
+        unsaved = record.model_copy(update={"revision": 0, "updated": ""})
+        content[name] = hashlib.sha256(store.dump_record(unsaved)).hexdigest()
+    return content
+
+
+def sent_back(collection: Collection, records: dict[str, str], found: dict) -> set[str]:
+    """The keys that sent back this content, trusted or not."""
+    content = covers(collection, "send-back", records)
+    return {s.key for s in found.values() if s.kind == "send-back" and s.records == content}
+
+
 def statements(root: Path, inquiry_id: str) -> tuple[dict[str, signing.Statement], list[str]]:
     """An inquiry's good statements by their path in the collection, and the files that are bad."""
     folder = root / "signatures" / inquiry_id
@@ -98,6 +126,8 @@ def statements(root: Path, inquiry_id: str) -> tuple[dict[str, signing.Statement
         return {}, [f"signatures/{inquiry_id} is not a folder"]
     good, bad = {}, []
     for path in sorted(folder.iterdir()):
+        if path.name == ".DS_Store":  # macOS leaves these in any folder it has shown
+            continue
         name = f"signatures/{inquiry_id}/{path.name}"
         try:
             data = store._read(path)
@@ -142,13 +172,15 @@ def add_statement(
             if not current:
                 raise StoreError("Nobody has submitted this exact content yet.")
             if submission is None and len(current) > 1:
-                raise StoreError(f"Choose a submission: {', '.join(current)}")
+                choices = ", ".join(f"{i} (from key {submits[i].key[:16]})" for i in current)
+                raise StoreError(f"Choose a submission: {choices}")
             submission = submission or current[0]
             if submission not in current:
                 raise StoreError("That is not a submission of the current content.")
             if kind == "approve" and key in {s.key for s in submits.values()}:
                 raise StoreError("This key submitted the inquiry, so it cannot approve it.")
-        statement = signing.Statement(kind, inquiry_id, submission, records, key)
+        covered = covers(collection, kind, records)
+        statement = signing.Statement(kind, inquiry_id, submission, covered, key)
         data = signing.sign(statement, private)
         name = f"signatures/{inquiry_id}/{signing.file_name(data)}"
         if (root / "signatures").is_symlink():
@@ -178,9 +210,9 @@ def _judge(root: Path, collection: Collection, inquiry_id: str, trusted: set, ha
         records = reviewed(root, collection, inquiry_id, hashes)
     except StoreError as error:
         return Verdict(str(error))
-    now = {name: s for name, s in found.items() if s.records == records}
-    if any(s.kind == "send-back" and s.key in trusted for s in now.values()):
+    if sent_back(collection, records, found) & trusted:
         return Verdict("sent back")
+    now = {name: s for name, s in found.items() if s.records == records}
     submits = _submissions(found)
     authors = {s.key for s in submits.values()}  # of any version
     current = sorted(i for i, s in submits.items() if s.records == records)
@@ -198,7 +230,10 @@ def _judge(root: Path, collection: Collection, inquiry_id: str, trusted: set, ha
     counted = approvals(best)
     if len(counted) < NEEDED:
         return Verdict(f"needs {NEEDED - len(counted)} more approval(s)", sorted(counted))
-    used = [name for name, s in now.items() if s == submits[best]] + list(counted.values())
+    # Every submission naming only these files goes too, so that whoever imports the download
+    # still knows who the authors are. Others could name files that are not published.
+    older = [n for n, s in found.items() if s.kind == "submit" and s.records.keys() <= records.keys()]
+    used = older + list(counted.values())
     return Verdict("", sorted(counted), {name: found[name].data for name in used})
 
 

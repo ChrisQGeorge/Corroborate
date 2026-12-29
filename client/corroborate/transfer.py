@@ -119,7 +119,9 @@ def _check_statement(name: str, content: bytes) -> None:
 def load_local(root: Path) -> Collection:
     """The collection as an import compares it: with the names of the statements it has."""
     collection = store.load_collection(root)
-    names = [p.relative_to(root).as_posix() for p in root.glob("signatures/*/*.sig")]
+    # Only good files count as present, so importing a good copy repairs a damaged one.
+    folders = [folder.name for folder in root.glob("signatures/*")]
+    names = [name for i in folders for name in review.statements(root, i)[0]]
     collection.signatures = dict.fromkeys(names, b"")
     return collection
 

@@ -13,6 +13,8 @@
       <li class="muted">Nothing yet.</li>
     {% endfor %}
   </ul>
+  {% if sent_back %}<p class="warning">This content has been sent back. A site that trusts that key will not
+    publish it, whatever else is signed.</p>{% endif %}
   {% for name in bad %}<p class="warning">Bad signature file: {{ name }}</p>{% endfor %}
 
   {% if problem %}

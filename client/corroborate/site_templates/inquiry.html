@@ -4,6 +4,9 @@
 {% block content %}
   <h1>{{ inquiry.title }}</h1>
   {% include "_status.html" %}
+  {% if reason %}<p class="warning">Would not be published: {{ reason }}</p>{% endif %}
+  {% if state.withdrawn %}<p class="warning">The conclusion below no longer stands. A reason, if one was
+    given, is in the note or the comments.</p>{% endif %}
   {% if inquiry.note %}<p class="note text">{{ inquiry.note }}</p>{% endif %}
   {% if inquiry.when %}<p>When: {{ inquiry.when.text }}</p>{% endif %}
   {% if inquiry.where %}<p>Where: {{ inquiry.where }}</p>{% endif %}
@@ -64,6 +67,7 @@
 
   {% if approvers %}
     <h2>Approved by</h2>
+    <p class="muted">Each key is one reviewer the site trusts. Approval is not proof that this is true.</p>
     <ul>
       {% for key in approvers %}<li>Key {{ key }}</li>{% endfor %}
     </ul>
