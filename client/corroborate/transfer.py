@@ -35,12 +35,12 @@ def export_zip(root: Path, inquiry_id: str | None = None) -> bytes:
             raise KeyError(inquiry_id)
         documents, inquiries = checks.cited(collection, inquiry_id)
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("collection.toml", store.dump_record(collection.info))
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped:
+        zipped.writestr("collection.toml", store.dump_record(collection.info))
         for folder, ids in (("documents", documents), ("inquiries", inquiries)):
             for record_id in sorted(ids):
                 record = getattr(collection, folder)[record_id]
-                archive.writestr(f"{folder}/{record_id}.toml", store.dump_record(record))
+                zipped.writestr(f"{folder}/{record_id}.toml", store.dump_record(record))
     return buffer.getvalue()
 
 
@@ -62,15 +62,15 @@ def _unpack(data: bytes) -> dict[str, bytes]:
     """Name to contents, with every limit counted on the bytes actually read."""
     files: dict[str, bytes] = {}
     total = 0
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        entries = [e for e in archive.infolist() if e.orig_filename not in _FOLDERS]
+    with zipfile.ZipFile(io.BytesIO(data)) as zipped:
+        entries = [e for e in zipped.infolist() if e.orig_filename not in _FOLDERS]
         if len(entries) > model.MAX_FILES:
             raise ImportRefused("The zip holds too many files.")
         for entry in entries:
             _check_entry(entry)
             if entry.filename in files:
                 raise ImportRefused(f"{entry.filename} is in the zip twice.")
-            with archive.open(entry) as file:
+            with zipped.open(entry) as file:
                 content = file.read(model.MAX_FILE_BYTES + 1)
             total += len(content)
             if len(content) > model.MAX_FILE_BYTES:

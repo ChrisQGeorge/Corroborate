@@ -49,8 +49,8 @@ def add_inquiry(root, title, cites=(), answer="Yes", start="", **fields):
 
 
 def zip_names(response):
-    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-        return set(archive.namelist())
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zipped:
+        return set(zipped.namelist())
 
 
 def test_timeline_lists_dated_inquiries_in_order_with_state(client, root):

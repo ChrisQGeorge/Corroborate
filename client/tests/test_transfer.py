@@ -49,9 +49,9 @@ def bring_in(root, data, replace=()) -> list[str]:
 
 def make_zip(*entries, info=INFO) -> bytes:
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped:
         for name, content in [("collection.toml", info), *entries]:
-            archive.writestr(name, content)
+            zipped.writestr(name, content)
     return buffer.getvalue()
 
 
@@ -169,8 +169,8 @@ def test_other_hostile_zips_are_refused(data, reason):
 
 def test_missing_collection_file_and_duplicate_names():
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("documents/", "")
+    with zipfile.ZipFile(buffer, "w") as zipped:
+        zipped.writestr("documents/", "")
     refused(buffer.getvalue(), "no collection.toml")
     with pytest.warns(UserWarning):
         twice = make_zip(("collection.toml", INFO))
