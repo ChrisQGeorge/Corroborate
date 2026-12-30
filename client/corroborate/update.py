@@ -104,9 +104,10 @@ def set_alpha_wanted(app: Path, wanted: bool) -> None:
 def read_current(app: Path) -> dict:
     """current.json, keeping only what has the expected shape.
 
-    {"current": entry, "previous": entry, "failed": name, "launcher": identity}, where an
-    entry is {"version": ..., "folder": ...}, with "backup" for an alpha whose install
-    copied the collection, or None for the copy that was installed by command.
+    {"current": entry, "previous": entry, "failed": name, "failed_backup": path,
+    "launcher": identity}, where an entry is {"version": ..., "folder": ...}, with "backup"
+    for an alpha whose install copied the collection, or None for the copy that was
+    installed by command. "failed_backup" is that path for an alpha that did not start.
     """
     try:
         data = json.loads((app / "current.json").read_text(encoding="utf-8"))
@@ -130,17 +131,27 @@ def read_current(app: Path) -> dict:
         "current": entry(data.get("current")),
         "previous": entry(data.get("previous")),
         "failed": text(data.get("failed")),
+        "failed_backup": text(data.get("failed_backup")),
         "launcher": text(data.get("launcher")),
     }
 
 
 def write_current(
-    app: Path, current: dict | None, previous: dict | None, launcher: str, failed=None
+    app: Path,
+    current: dict | None,
+    previous: dict | None,
+    launcher: str,
+    failed: str | None = None,
+    failed_backup: str | None = None,
 ) -> None:
-    data = {"current": current, "previous": previous, "failed": failed, "launcher": launcher}
+    data = {"current": current, "previous": previous, "launcher": launcher}
+    data |= {"failed": failed, "failed_backup": failed_backup}
     temporary = app / f"current.json.{os.getpid()}"
-    temporary.write_text(json.dumps(data), encoding="utf-8")
-    os.replace(temporary, app / "current.json")
+    try:
+        temporary.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(temporary, app / "current.json")
+    finally:
+        temporary.unlink(missing_ok=True)  # still there only if something failed
 
 
 def chosen(app: Path, launcher: str) -> dict | None:
@@ -216,6 +227,11 @@ def _get_json(path: str):
         raise Failed(UNEXPECTED) from None
 
 
+def _printable(text: str) -> str:
+    """GitHub's text without the half characters JSON allows, which no page can be made of."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _sha(found) -> str:
     commit = found.get("sha") if isinstance(found, dict) else None
     if not isinstance(commit, str) or not FULL_COMMIT.fullmatch(commit):
@@ -259,7 +275,7 @@ def _check_release(own: Running) -> Offer:
     if reason := why_not(tag[1:], "", own):
         raise Failed(reason)
     commit = _sha(_get_json(f"/repos/{REPO}/commits/refs/tags/{tag}"))
-    notes = notes[:NOTES_LIMIT] if isinstance(notes, str) else ""
+    notes = _printable(notes[:NOTES_LIMIT]) if isinstance(notes, str) else ""
     return Offer(commit, tag[1:], notes)
 
 
@@ -267,7 +283,7 @@ def _text(commit, *keys) -> str:
     """One string inside what GitHub says about a commit, or ""."""
     for key in keys:
         commit = commit.get(key) if isinstance(commit, dict) else None
-    return commit if isinstance(commit, str) else ""
+    return _printable(commit) if isinstance(commit, str) else ""
 
 
 def _check_alpha(own: Running) -> Offer:

@@ -49,7 +49,8 @@ of `.corroborate`: your signing key is there.
 
 ## Run it
 
-Other ways to run it cannot update themselves. Three things are needed: [uv](https://docs.astral.sh/uv/) (it fetches Python if necessary),
+Other ways to run it cannot update themselves. Three things are needed:
+[uv](https://docs.astral.sh/uv/) (it fetches Python if necessary),
 [git](https://git-scm.com/downloads), and an internet connection for the first start. Then, in a
 terminal (PowerShell on Windows):
 

@@ -108,6 +108,23 @@ def test_a_failed_install_changes_nothing(github, tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["update.lock"]
 
 
+@pytest.mark.parametrize("flags, method", [(1, 0), (0, 99)])  # encrypted, unknown compression
+def test_a_zip_that_cannot_be_read_is_refused(tmp_path, flags, method):
+    data = bytearray(archive("top/client/uv.lock"))
+    for start in (data.index(b"PK\x03\x04") + 6, data.index(b"PK\x01\x02") + 8):
+        data[start], data[start + 2] = flags, method
+    (tmp_path / "a.zip").write_bytes(data)
+    with pytest.raises(update.Failed, match="can be read"):
+        installer.unpack(tmp_path / "a.zip", tmp_path / "out")
+
+
+def test_a_failed_write_of_current_json_leaves_nothing(tmp_path):
+    (tmp_path / "current.json").mkdir()  # cannot be replaced by a file
+    with pytest.raises(OSError):
+        update.write_current(tmp_path, None, None, LAUNCHER)
+    assert [p.name for p in tmp_path.iterdir()] == ["current.json"]
+
+
 def test_no_downgrade(tmp_path):
     with pytest.raises(update.Failed, match="older than this copy"):
         install(tmp_path, release("0.0.1"))

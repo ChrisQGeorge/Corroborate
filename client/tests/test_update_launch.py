@@ -34,6 +34,7 @@ def versions(tmp_path, monkeypatch):
 def switch(tmp_path) -> str:
     """Script lines that install "the new version" and ask to be restarted."""
     entry = {"version": "99.0.0", "folder": FOLDER}
+    entry["backup"] = "kept-copy"
     data = json.dumps({"current": entry, "launcher": launch.identity()})
     return (
         f"open({str(tmp_path / 'current.json')!r}, 'w').write({data!r})\n"
@@ -58,6 +59,7 @@ def test_a_new_version_that_fails_to_start_is_dropped(tmp_path, versions, capsys
     assert versions(old, "sys.exit(1)\n") == 0
     state = update.read_current(tmp_path)
     assert (state["current"], state["failed"]) == (None, "99.0.0")
+    assert state["failed_backup"] == "kept-copy"
     assert "did not start" in capsys.readouterr().err
     assert (tmp_path / "arguments").exists()
 

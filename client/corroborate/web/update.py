@@ -18,8 +18,9 @@ def _page(request: Request, **context):
     app = updater[0] if updater else None
     state = update.read_current(app) if app else {}
     current = state.get("current")
-    if current and current["folder"] == Path(sys.prefix).name:
-        context.setdefault("backup", current.get("backup"))
+    running_it = current and current["folder"] == Path(sys.prefix).name
+    backup = current.get("backup") if running_it else None
+    context.setdefault("backup", backup or state.get("failed_backup"))
     context.setdefault("offer", request.app.state.offer)
     return render(
         request,

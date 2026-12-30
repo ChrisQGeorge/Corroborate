@@ -38,6 +38,11 @@ def test_opening_the_page_contacts_nobody(client, installed, monkeypatch):
     assert "Check for updates" in client.get("/update").text
 
 
+def test_the_copy_is_still_named_after_an_alpha_did_not_start(client, installed, tmp_path):
+    update.write_current(tmp_path, None, None, "0.1.0 ", "alpha abc", "/home/me/kept-copy")
+    assert "/home/me/kept-copy" in client.get("/update").text
+
+
 @pytest.mark.parametrize("alpha", [False, True])
 def test_check_then_install_what_was_shown(client, app, installed, monkeypatch, alpha):
     offered = update.Offer("c" * 40, None if alpha else "9.0.0", "<script>alert(1)</script>")

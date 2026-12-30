@@ -12,7 +12,7 @@
 {% else %}
 <p>Running version {{ running.version }}{% if running.alpha
   %}, alpha <code>{{ running.commit[:12] }}</code>{% endif %}.</p>
-{% if backup %}<p>Your collection was copied to <code>{{ backup }}</code> before this alpha was
+{% if backup %}<p>Your collection was copied to <code>{{ backup }}</code> before an alpha was
   installed.</p>{% endif %}
 {% if failed %}<p>The update to {{ failed }} did not start, so the previous version is running.</p>{% endif %}
 {% if message %}<p class="text">{{ message }}</p>{% endif %}

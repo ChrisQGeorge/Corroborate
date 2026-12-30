@@ -14,6 +14,7 @@ import sys
 import tempfile
 import tomllib
 import zipfile
+import zlib
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -41,8 +42,9 @@ def unpack(archive: Path, target: Path) -> Path:
                 if "\\" in name or ":" in name or {"", ".", ".."} & set(parts):
                     raise Failed("The download has a file path that is not allowed.")
             zipped.extractall(target)
-    except zipfile.BadZipFile:
-        raise Failed("The download is not a zip file.") from None
+    # RuntimeError: an encrypted entry, or a compression Python cannot read.
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
+        raise Failed("The download is not a zip file that can be read.") from None
     tops = list(target.iterdir())
     if len(tops) != 1 or not (tops[0] / "client" / "uv.lock").is_file():
         raise Failed("The download does not hold the app.")
@@ -141,7 +143,8 @@ def install(
         # Held until closed, and dropped by the system if the app dies.
         with closing(sqlite3.connect(app / "update.lock", timeout=0)) as lock:
             try:
-                lock.execute("BEGIN EXCLUSIVE")
+                # Not EXCLUSIVE: tries made at the same moment could then all be refused.
+                lock.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError:
                 raise Failed("Another update is already running.") from None
             return _install(app, uv, offer, launcher, collection)

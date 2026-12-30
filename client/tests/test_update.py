@@ -125,6 +125,13 @@ def test_the_alpha_is_the_branch_head_with_what_is_new(github, history, titles):
     assert update.ALPHA_BRANCH in github.asked[0]
 
 
+def test_half_characters_from_github_are_replaced(github):
+    github.releases = [release("v0.2.0", body="x\ud800y")]
+    assert update.check(OWN, alpha=False).notes == "x?y"
+    github.commits = [commit(COMMIT, "x\udfffy")]
+    assert update.check(OWN, alpha=True).notes == "- x?y"
+
+
 def test_no_alpha_to_offer_says_why(github):
     with pytest.raises(update.Failed, match="no alpha version"):
         update.check(OWN, alpha=True)

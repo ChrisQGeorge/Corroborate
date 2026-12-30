@@ -121,7 +121,8 @@ def _launch(app: Path, uv: str, argv: list[str], restartable: bool) -> int:
                 name = entry["version"]
                 if entry["folder"].endswith("-alpha"):
                     name = f"alpha {entry['folder'].split('-')[1]}"
-                update.write_current(app, previous, None, launcher, failed=name)
+                backup = entry.get("backup")  # the page still has to say where it is
+                update.write_current(app, previous, None, launcher, name, backup)
                 print(
                     f"corroborate: version {name} did not start, "
                     "so the previous one is running again.",
